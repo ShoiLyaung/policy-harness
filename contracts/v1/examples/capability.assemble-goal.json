@@ -1,10 +1,10 @@
 {
   "protocol_version": "1.0.0",
   "capability_id": "tvla.join_parts",
-  "capability_revision": "1",
+  "capability_revision": "2",
   "provider_id": "policy.local",
   "policy_version": "design.1",
-  "schema_digest": "sha256:fca0d5dd2e7b813061ce3c8a337eeaab34336a6fa50ae8e3a2fa45fea3b9d39a",
+  "schema_digest": "sha256:7d049bf816d4367b7680706810b906058d7cb4f85a90592798c9971a97f8700e",
   "description": "展开为姿态准备和受约束接合子目标，以配合证据验收。",
   "interaction": "EXECUTION",
   "parameter_schema": {
@@ -49,7 +49,41 @@
     "preconditions": [
       {"id": "generic/mounted_on@1", "args": ["hand", "arm"]},
       {"id": "generic/identified@1", "args": ["$.part_id"]},
-      {"id": "generic/contact_evidence_available@1", "args": ["visible-fixture-fit@1"]}
+      {
+        "id": "generic/contact_evidence_available@2",
+        "args": [
+          "hand",
+          {
+            "profile_id": "hand-actuator-axial-force@1",
+            "resource_kind": "END_EFFECTOR",
+            "information_kind": "FORCE_TACTILE",
+            "measurement_method": "DEDICATED_SENSOR",
+            "sensing_location": "ACTUATOR_AXIAL",
+            "contact_localization": false,
+            "quantity": "FORCE",
+            "raw_type": "INTEGER",
+            "raw_range": {"min": 0, "max": 1000},
+            "channel_ids": ["little", "ring", "middle", "index", "thumb_bend", "thumb_rotate"],
+            "channel_axis_roles": {
+              "little": "little",
+              "ring": "ring",
+              "middle": "middle",
+              "index": "index",
+              "thumb_bend": "thumb_flex",
+              "thumb_rotate": "thumb_rotate"
+            },
+            "available": true,
+            "raw_units": "count"
+          },
+          [
+            {
+              "profile_id": "visible-fixture-fit@1",
+              "input_kinds": ["POSE", "PROPRIOCEPTION", "REFERENCE_STANDARD"],
+              "validation_status": "NEEDS_VALIDATION"
+            }
+          ]
+        ]
+      }
     ],
     "effects": [
       {

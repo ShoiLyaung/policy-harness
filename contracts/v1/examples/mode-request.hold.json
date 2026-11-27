@@ -3,7 +3,7 @@
   "request_id": "mode.hold.01",
   "idempotency_key": "mode.keep.01",
   "requester": "harness.local",
-  "body_ref": {"body_id": "g1-inspire", "profile_revision": "1"},
+  "body_ref": {"body_id": "g1-inspire", "profile_revision": "2"},
   "scope": ["RA"],
   "mode": "HOLD",
   "profile_id": "arm.hold",

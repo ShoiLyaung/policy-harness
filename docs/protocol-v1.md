@@ -62,11 +62,32 @@ Verifier 使用新鲜观测检查效果，Harness Core 据此提交进度。
 | 字段 | 语义 |
 |---|---|
 | `body_id`、`profile_revision` | 固定资源、传感器或控制 profile 的版本 |
-| `resources[]` | `resource_id`、`kind`、`axes[]`、`coupling_domain?`、`parent_resource_id?`。父 ID 指向同一身体修订中承载该部件的资源。 |
+| `resources[]` | `resource_id`、`kind`、`axes[]`、`axis_roles?`、`coupling_domain?`、`parent_resource_id?`。可选轴角色表将语义角色映射到本资源的实轴，父引用指向同一身体修订的安装资源。 |
 | `compatible_combinations[]` | `combination_id`、`bindings[]`、`conditions[]`，表述同时受理的条件 |
-| `sensors[]` | `sensor_id`、`resource_id`、`information[]`、`available`、`frame_id?`、`calibration_rev?` |
+| `sensors[]` | 必填 `sensor_id`、`resource_id`、`information[]`、`available`。可选 `frame_id`、`calibration_rev` 及下列测量元数据。 |
 | `s0_profiles[]` | `profile_id`、`mode_class`、`scope_kinds[]`、`params_schema`、`allowed_verbs[]`。空动词表表示只供本地控制路径使用。 |
 | `limits` | `max_mode_duration_ms`、`max_apply_within_ms`、`constraints`。实时上限与可行性由 S0 执行。 |
+
+| 可选传感字段 | 解释与校验 |
+|---|---|
+| `measurement_method` | `DEDICATED_SENSOR` 为直接传感，`ACTUATOR_CURRENT_PROXY` 为独立电流代理，其他值为 `MODEL_ESTIMATE`、`UNSPECIFIED`。`quantity` 指被观测的量，原始编码的单位由通道单独声明。 |
+| `sensing_location`、`contact_localization` | 流级字段适用于该流的全部通道。测量位置可为 `CONTACT_SURFACE`、`ACTUATOR_AXIAL`、`JOINT_TORQUE`、`UNSPECIFIED`。布尔值为假时，评估器不能由该流给出接触坐标。需要定位时另行绑定具有空间证据的观测。 |
+| `channels[]` | 有序通道含 `channel_id`、`quantity`、原始 `units` 和闭区间 `range{min,max}`，可带 `raw_type`（`INTEGER` 或 `NUMBER`）、`measured_resource_id`、`axis_id`。通道 ID 在流内唯一，最小值不得大于最大值，整数编码要求整数端点。`count` 表示无量纲计数。 |
+| `channels[].resolution?` | 标量分辨率只包含正 `value` 和 `units`。力幅值和电流分辨率均不带参考系。若资料值尚未实测，可留在带来源的限制说明中。 |
+| `channels[].calibration_model?` | `LINEAR` 按 `y = a·x + b` 将本通道原始值换成 `output_units`。`a` 是非零斜率，`b` 是截距，`revision` 和 `source` 标识版本与出处。`fit` 可记录仪器、实测 `r2` 和严格下界 `r2_min`。模型参数均为标量。 |
+| 模型来源与空缺 | 有系数时状态为 `THIRD_PARTY_MEASURED`、`VENDOR_DECLARED` 或 `SITE_MEASURED`；可用 `validation_record_ref` 指向模型的工况批准记录。`UNCALIBRATED` 仅含状态。严格下界须满足 `0 ≤ r2_min < 1`，同时给出的 `r2` 须大于它。 |
+| `rate` | 传感器更新率本身按 `DECLARED`、`MEASURED` 或 `UNSPECIFIED` 记录；前两者须给出正 `hz`，后者省略 `hz`。 |
+| `rate.reference_observations[]?` | 接口观测记录 `kind`、`value`、`units`、`context`、`source` 和测量来源 `THIRD_PARTY_MEASURED` 或 `SITE_MEASURED`，近似值可带 `approximate`。`LOOP_RATE` 使用 Hz，`COMMAND_TO_FIRST_READING` 使用 ms。这些记录独立于设备本身的 `rate.status`。 |
+| `calibration` | `required`、`preconditions[]` 和 `procedure_ref?` 描述设备校准流程。空载校零与逐通道的单位转换分别留证；执行校零不能生成未测的斜率。 |
+| `caveats[]`、`spec_source` | 限制说明含 `code`、`detail` 和可选来源 URI `source`。资料来源记 `document`、`version`、`section`、`retrieved_at`、`accessed`、`access_note?`，可与外部标定模型的来源分别核查。 |
+| `validation_status` | `DATASHEET_DECLARED` 表示资料声明，`NEEDS_VALIDATION` 表示待验证，`VALIDATED` 表示已在规定工况验证。当前可用性、样本有效性和代理用途的验证记录分别核对。 |
+
+旧档案可沿用四个必填传感器字段。缺失的测法、位置、定位能力或标定视为未知。Resolver 将资源与这些条件逐项匹配，使用物理单位的阈值还须核实相应通道和模型的适用范围。
+每帧保留原始值和实际 `calibration_rev`。该修订可追到有序通道的模型版本、未标定标志及适用的校零记录。运行中更换标定后，新观测引用新修订，历史观测仍按采集时的映射解释。
+
+通道有效被测资源取 `measured_resource_id`，省略时取传感器的 `resource_id`。两者均须在同一本体修订中可解析。声明的 `axis_id` 必须属于有效被测资源的 `axes[]`。`ACTUATOR_AXIAL` 和 `JOINT_TORQUE` 通道必须有轴。独立 `SENSOR` 可保留空轴表：测量其他部件的轴时显式指向该被测资源，独立感测单元或无驱动轴的测量分量可用 `channel_id` 标识并省略 `axis_id`。
+
+注册器通过受信本体适配器的 `axis_roles` 核对传感器接线。证据 profile 可规定有序通道、通道到轴角色的映射、原始类型和精确量程。对要求全轴覆盖的 profile，角色表须将每个通道映射到有效被测资源上互异的实轴，且覆盖该资源全部预期轴。错轴、重轴、缺轴或量程不符时，注册器拒绝该能力与本体的绑定。Resolver 对本次绑定和修订再次检查；不得靠 ID 拼写猜测轴，也不得用预设常数归一化不相容的样本。
 
 资源种类为 `MANIPULATOR`、`END_EFFECTOR`、`TORSO`、`SUPPORT`、`SENSOR`。
 可驱动资源映射到轴。纯传感器写轴为空。
@@ -115,6 +136,18 @@ Resolver 逐调用验证关系后，再用实际 `(body_id, resource_id, access)
 
 信息种类为 `VISUAL_SEMANTIC`、`POSE`、`FORCE_TACTILE`、`PROPRIOCEPTION`、`TASK_CONTEXT`、`REFERENCE_STANDARD`。
 `PredicateRef.args` 的 `$.` 路径引用已校验的调用参数。其余字符串按已注册签名解释。`generic/mounted_on@1(hand, arm)` 的实参是角色名。`generic/resource_retention_valid@1(resource_id)` 检查资源；`generic/retention_valid@1(entity_id)` 检查对象。
+需要此类接触证据的能力将 `generic/contact_evidence_available@2(source_role, primary, fallbacks)` 列为必需前置条件。三项按序放入现有 `PredicateRef.args`，随卡的摘要冻结。注册器检查角色、签名和字段。同一提供者发布的同一版本化首选 profile ID 必须始终对应相同的选择器。
+
+| 参数 | 求值规则 |
+|---|---|
+| `source_role` | 解析到本次调用的具体资源，与同角色的 `information` 条目及信息类别对应。多个证据角色分别求值。 |
+| `primary` | 内联 `profile_id`、`resource_kind`、`information_kind`、`measurement_method`、`sensing_location`、`contact_localization`、`available`、`quantity`、`raw_units`、`raw_type`、`raw_range` 和有序 `channel_ids`。在同一条流中逐通道比对。驱动轴向或关节力矩流还须提供 `channel_axis_roles`，映射的键集恰等于通道集合。无轴感测单元可省略映射。样本另须通过时效、有效位及任务用途检查。 |
+| `fallbacks[]` | 每项列出版本化 `profile_id`、所需 `input_kinds`、`validation_status` 和条件必填的 `validation_record_ref`。空列表表示只接受首选路径。 |
+
+原始流的 `information.required=false` 允许整条证据规则使用合格候补，规则本身仍必须满足。结构不相容的已声明首选流在登记时拒绝。首选未装备、临时失效或质量不足时，只评估卡中明确列出的路径，并检查策略是否支持对应的缺测掩码。候补必须标为 `VALIDATED` 且有适用记录。没有合格路径则阻塞派发，执行后的效果证据不足记 `UNKNOWN`。客户端凭卡内选择器和协商的本体档案即可作结构判定。
+
+**使用绝对阈值或代理的批准范围。** 绝对物理量阈值从实际通道的匹配模型读取 `validation_record_ref`；代理从已验证的候补项读取该引用。S2 在部署的只读验证记录库解析不可变引用，核验受信签发者、批准用途、有效期及撤销状态，再比对实际单元标识、本体修订、绑定资源、传感器／通道、流的 `calibration_rev`、转换模型修订、接触工况和有效量程。代理批准还须覆盖相应代理 profile 修订及其全部输入；没有物理量模型的输入明确记为不适用。
+S2 用独立观测或已确认的工装约束识别接触工况，将所选路径、工况依据和批准引用记入执行证据。S1 将同一引用传给 S0，S0 在本地启用阈值或代理守卫前复核绑定和记录。Verifier 按观测的采集时刻、版本和工况独立核对，随结论保留批准引用。流级状态、拟合来源或论文引用均不能单独授权。记录缺失、失效、工况不明或作用域不符时，该用途不可用。未标定通道不能用于绝对物理量阈值。
 `source_role` 可以指身体资源角色，也可指调用切片中的 `invocation` 或版本化标准 `reference`。引用无法解析时按缺失输入处理。
 `contact.regime` 为 `NONE`、`MAKING`、`SUSTAINED`、`CONSTRAINED`、`BREAKING`。
 `contact.payload` 为 `NONE`、`ACQUIRE`、`CARRY`、`RELEASE`。
@@ -372,9 +405,9 @@ S0 在接管事务中先关闭旧令牌的新依赖登记。未安全退出的�
 | `body-modes` | `GET /v1/body/state` | 查询可授权公开的实测状态和控制所有权 |
 | `monitor-events` | 事件订阅和按游标重放 | SSE、WebSocket 或 DDS 桥待决。保护走独立本地通道。 |
 
-- 公共对象本轮使用 2020-12，Schema 文件的相对 `$id` 在同一契约根下解析。
+- 公共对象使用 2020-12，Schema 文件的相对 `$id` 在同一契约根下解析。首次正式发布以 `openapi.yaml` 绑定 HTTP 操作并发布为界。当前 `paths: {}`，`1.0.0` 是发布前草案，Schema 和示例可在本版本内原位修订。
 - 协议、策略及能力版本分别管理。调用固定能力版本、内容摘要、本体版本与本次启用的 profiles。
-- 封闭对象按协商后的 schema 完整校验。新增字段以新 minor 协商启用，避免旧端意外拒收。
+- 首次发布后冻结已发布形状，新增字段通过新 minor 协商启用，旧端只接收其协商形状。要求新版 BodyProfile 字段的能力对旧形状的对端保持不可派发；删除必需元数据、猜测默认值或改走候补均不能绕过版本检查。
 - 新能力通过发现发布，新本体通过 profile 映射资源与传感，新提供者通过相同 profiles 接入。
 - 不兼容形状或行为更改需要新 major 或独立协商的 profile。未知必需谓词、资源语义和安全枚举导致候选不可派发。
 - `x-*` 只承载可选元数据。运行依赖使用通用字段及已声明的 profile。
@@ -382,7 +415,7 @@ S0 在接管事务中先关闭旧令牌的新依赖登记。未安全退出的�
 
 ## 11. 决策登记
 
-以下均为待裁决建议。总登记记录设计所有权和跨仓依赖。[D1–D11 登记](../../docs/design/README.md)
+D1–D8、D10 已于 2026-11-28 按下表推荐裁决；D9 仍在设计中，暂沿用下表推荐。总登记记录设计所有权和跨仓依赖。[D1–D11 登记](../../docs/design/README.md)
 
 | 决策 | 推荐 | 备选及代价 |
 |---|---|---|

@@ -1,10 +1,10 @@
 {
   "protocol_version": "1.0.0",
   "capability_id": "tvla.acquire_object",
-  "capability_revision": "1",
+  "capability_revision": "2",
   "provider_id": "policy.local",
   "policy_version": "design.1",
-  "schema_digest": "sha256:a0adf7f4c692f5a6b3b2e74e5bb3d700ba8500e777a3da78ab1d8bb1821885f6",
+  "schema_digest": "sha256:91e8088981450976ee5170e2489ff8a0e85642d28065c4c3496fdd21559dc1a3",
   "description": "在指定实例上建立可验证的控制，将手交到本地维持模式。",
   "interaction": "EXECUTION",
   "parameter_schema": {
@@ -21,7 +21,7 @@
   },
   "body_requirements": {
     "resource_kinds": ["MANIPULATOR", "END_EFFECTOR", "SENSOR"],
-    "required_profiles": ["hand.retain"]
+    "required_profiles": ["hand.acquire_slow", "hand.retain"]
   },
   "semantics": {
     "temporal_form": "TRANSIENT",
@@ -47,7 +47,41 @@
       {"id": "generic/mounted_on@1", "args": ["hand", "arm"]},
       {"id": "generic/identified@1", "args": ["$.target_id"]},
       {"id": "generic/reachable@1", "args": ["$.target_id"]},
-      {"id": "generic/contact_evidence_available@1", "args": ["visual-relative-contact@1"]}
+      {
+        "id": "generic/contact_evidence_available@2",
+        "args": [
+          "hand",
+          {
+            "profile_id": "hand-actuator-axial-force@1",
+            "resource_kind": "END_EFFECTOR",
+            "information_kind": "FORCE_TACTILE",
+            "measurement_method": "DEDICATED_SENSOR",
+            "sensing_location": "ACTUATOR_AXIAL",
+            "contact_localization": false,
+            "quantity": "FORCE",
+            "raw_type": "INTEGER",
+            "raw_range": {"min": 0, "max": 1000},
+            "channel_ids": ["little", "ring", "middle", "index", "thumb_bend", "thumb_rotate"],
+            "channel_axis_roles": {
+              "little": "little",
+              "ring": "ring",
+              "middle": "middle",
+              "index": "index",
+              "thumb_bend": "thumb_flex",
+              "thumb_rotate": "thumb_rotate"
+            },
+            "available": true,
+            "raw_units": "count"
+          },
+          [
+            {
+              "profile_id": "visual-relative-contact@1",
+              "input_kinds": ["VISUAL_SEMANTIC", "POSE", "PROPRIOCEPTION"],
+              "validation_status": "NEEDS_VALIDATION"
+            }
+          ]
+        ]
+      }
     ],
     "effects": [
       {
@@ -61,7 +95,7 @@
       {"role": "camera", "disposition": "RELEASED"}
     ]
   },
-  "limits": {"max_runtime_ms": 8000, "start_within_ms": 700, "safety_profiles": ["body.manip"]},
+  "limits": {"max_runtime_ms": 8000, "start_within_ms": 700, "safety_profiles": ["hand.acquire_slow"]},
   "cancellation": {"strategy": "STOP_AND_HOLD", "max_quiesce_ms": 1200, "fallback_profile": "body.protect"},
   "extensions": {"x-therblig": {"code": "G", "catalog_revision": "0.1.0"}}
 }

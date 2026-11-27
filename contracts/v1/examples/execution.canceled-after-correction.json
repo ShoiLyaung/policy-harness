@@ -2,7 +2,7 @@
   "protocol_version": "1.0.0",
   "execution_id": "exec.r1.01",
   "invocation_id": "inv.r1.01",
-  "body_ref": {"body_id": "g1-inspire", "profile_revision": "1"},
+  "body_ref": {"body_id": "g1-inspire", "profile_revision": "2"},
   "state": "CANCELED",
   "revision": 5,
   "admitted_at": {"t": 1020000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
@@ -100,12 +100,12 @@
     "quiescence": {"controller_epoch": 3, "measured_state_ref": "state.stop.01", "protection_epoch": 4},
     "outputs": {},
     "execution_id": "exec.r1.01",
-    "body_ref": {"body_id": "g1-inspire", "profile_revision": "1"},
+    "body_ref": {"body_id": "g1-inspire", "profile_revision": "2"},
     "acquired_resources": ["RA", "RH", "E"]
   },
   "core_evidence": {
     "availability": "AVAILABLE",
-    "body_ref": {"body_id": "g1-inspire", "profile_revision": "1"},
+    "body_ref": {"body_id": "g1-inspire", "profile_revision": "2"},
     "source": {"id": "s0.instance", "boot_id": "controller.01"},
     "captured_at": {"t": 1290000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
     "controller_epoch": 3,

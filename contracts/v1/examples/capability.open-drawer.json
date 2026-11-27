@@ -1,10 +1,10 @@
 {
   "protocol_version": "1.0.0",
   "capability_id": "tvla.open_drawer",
-  "capability_revision": "1",
+  "capability_revision": "2",
   "provider_id": "policy.local",
   "policy_version": "design.1",
-  "schema_digest": "sha256:201645cfffaa8a400072dbc6d9463c614df416f8f7b04ecd77506baa2df67530",
+  "schema_digest": "sha256:d3512fae101d73e4dbd2cf94198dd2b28da1df0bde53a56082a055175fc720cc",
   "description": "在已绑定机构上执行开启过程，结束时报告开度和保留的约束。",
   "interaction": "EXECUTION",
   "parameter_schema": {
@@ -21,7 +21,7 @@
   },
   "body_requirements": {
     "resource_kinds": ["MANIPULATOR", "END_EFFECTOR", "SENSOR"],
-    "required_profiles": ["arm.hold", "hand.retain"]
+    "required_profiles": ["arm.hold", "hand.acquire_slow", "hand.retain"]
   },
   "semantics": {
     "temporal_form": "TRANSIENT",
@@ -47,7 +47,41 @@
     "preconditions": [
       {"id": "generic/mounted_on@1", "args": ["hand", "arm"]},
       {"id": "generic/handle_reachable@1", "args": ["$.target_id"]},
-      {"id": "generic/contact_evidence_available@1", "args": ["visible-handle-contact@1"]}
+      {
+        "id": "generic/contact_evidence_available@2",
+        "args": [
+          "hand",
+          {
+            "profile_id": "hand-actuator-axial-force@1",
+            "resource_kind": "END_EFFECTOR",
+            "information_kind": "FORCE_TACTILE",
+            "measurement_method": "DEDICATED_SENSOR",
+            "sensing_location": "ACTUATOR_AXIAL",
+            "contact_localization": false,
+            "quantity": "FORCE",
+            "raw_type": "INTEGER",
+            "raw_range": {"min": 0, "max": 1000},
+            "channel_ids": ["little", "ring", "middle", "index", "thumb_bend", "thumb_rotate"],
+            "channel_axis_roles": {
+              "little": "little",
+              "ring": "ring",
+              "middle": "middle",
+              "index": "index",
+              "thumb_bend": "thumb_flex",
+              "thumb_rotate": "thumb_rotate"
+            },
+            "available": true,
+            "raw_units": "count"
+          },
+          [
+            {
+              "profile_id": "visible-handle-contact@1",
+              "input_kinds": ["POSE", "PROPRIOCEPTION", "VISUAL_SEMANTIC"],
+              "validation_status": "NEEDS_VALIDATION"
+            }
+          ]
+        ]
+      }
     ],
     "effects": [
       {

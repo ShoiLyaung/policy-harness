@@ -9,10 +9,10 @@
   "capability_ref": {
     "provider_id": "policy.local",
     "capability_id": "tvla.acquire_object",
-    "capability_revision": "1",
-    "schema_digest": "sha256:a0adf7f4c692f5a6b3b2e74e5bb3d700ba8500e777a3da78ab1d8bb1821885f6"
+    "capability_revision": "2",
+    "schema_digest": "sha256:91e8088981450976ee5170e2489ff8a0e85642d28065c4c3496fdd21559dc1a3"
   },
-  "body_ref": {"body_id": "g1-inspire", "profile_revision": "1"},
+  "body_ref": {"body_id": "g1-inspire", "profile_revision": "2"},
   "params": {"target_id": "cup.red"},
   "bindings": [
     {"resource_id": "RA", "role": "arm", "access": "DRIVE"},
@@ -58,7 +58,7 @@
   "observation_refs": ["obs.scene.01"],
   "timeout": {"start_within_ms": 600, "max_runtime_ms": 5000},
   "safety": {
-    "profile_id": "body.manip",
+    "profile_id": "hand.acquire_slow",
     "expected_protection_epoch": 3,
     "constraints": {"envelope_id": "sim.fixture.v1"}
   },

@@ -1,10 +1,10 @@
 {
   "protocol_version": "1.0.0",
   "capability_id": "tvla.move_payload",
-  "capability_revision": "1",
+  "capability_revision": "2",
   "provider_id": "policy.local",
   "policy_version": "design.1",
-  "schema_digest": "sha256:e9e4c34a7ffb48aceb04496eb604530053d504d1ae2e769ae83e5c19d3d2233a",
+  "schema_digest": "sha256:60e9b6285ef6b4607b62013a927623826b7ca4dcdce4f3bde5dfee6332abf051",
   "description": "将已受控的物体送入目标区域，手部由本地控制器维持。",
   "interaction": "EXECUTION",
   "parameter_schema": {
@@ -50,7 +50,41 @@
     "preconditions": [
       {"id": "generic/mounted_on@1", "args": ["hand", "arm"]},
       {"id": "generic/retention_valid@1", "args": ["$.target_id"]},
-      {"id": "generic/contact_evidence_available@1", "args": ["retained-load-observation@1"]}
+      {
+        "id": "generic/contact_evidence_available@2",
+        "args": [
+          "hand",
+          {
+            "profile_id": "hand-actuator-axial-force@1",
+            "resource_kind": "END_EFFECTOR",
+            "information_kind": "FORCE_TACTILE",
+            "measurement_method": "DEDICATED_SENSOR",
+            "sensing_location": "ACTUATOR_AXIAL",
+            "contact_localization": false,
+            "quantity": "FORCE",
+            "raw_type": "INTEGER",
+            "raw_range": {"min": 0, "max": 1000},
+            "channel_ids": ["little", "ring", "middle", "index", "thumb_bend", "thumb_rotate"],
+            "channel_axis_roles": {
+              "little": "little",
+              "ring": "ring",
+              "middle": "middle",
+              "index": "index",
+              "thumb_bend": "thumb_flex",
+              "thumb_rotate": "thumb_rotate"
+            },
+            "available": true,
+            "raw_units": "count"
+          },
+          [
+            {
+              "profile_id": "retained-load-observation@1",
+              "input_kinds": ["POSE", "PROPRIOCEPTION", "VISUAL_SEMANTIC"],
+              "validation_status": "NEEDS_VALIDATION"
+            }
+          ]
+        ]
+      }
     ],
     "effects": [
       {
