@@ -1,0 +1,299 @@
+{
+  "protocol_version": "1.0.0",
+  "body_id": "g1-inspire",
+  "profile_revision": "1",
+  "resources": [
+    {"resource_id": "E", "kind": "SENSOR", "axes": []},
+    {
+      "resource_id": "LA",
+      "kind": "MANIPULATOR",
+      "axes": [
+        "shoulder_pitch_l",
+        "shoulder_roll_l",
+        "shoulder_yaw_l",
+        "elbow_l",
+        "wrist_roll_l",
+        "wrist_pitch_l",
+        "wrist_yaw_l"
+      ],
+      "coupling_domain": "body.stability"
+    },
+    {
+      "resource_id": "RA",
+      "kind": "MANIPULATOR",
+      "axes": [
+        "shoulder_pitch_r",
+        "shoulder_roll_r",
+        "shoulder_yaw_r",
+        "elbow_r",
+        "wrist_roll_r",
+        "wrist_pitch_r",
+        "wrist_yaw_r"
+      ],
+      "coupling_domain": "body.stability"
+    },
+    {
+      "resource_id": "LH",
+      "kind": "END_EFFECTOR",
+      "axes": ["little_l", "ring_l", "middle_l", "index_l", "thumb_flex_l", "thumb_rotate_l"],
+      "coupling_domain": "body.stability",
+      "parent_resource_id": "LA"
+    },
+    {
+      "resource_id": "RH",
+      "kind": "END_EFFECTOR",
+      "axes": ["little_r", "ring_r", "middle_r", "index_r", "thumb_flex_r", "thumb_rotate_r"],
+      "coupling_domain": "body.stability",
+      "parent_resource_id": "RA"
+    },
+    {
+      "resource_id": "W",
+      "kind": "TORSO",
+      "axes": ["waist_yaw", "waist_roll", "waist_pitch"],
+      "coupling_domain": "body.stability"
+    },
+    {
+      "resource_id": "L",
+      "kind": "SUPPORT",
+      "axes": [
+        "hip_pitch_l",
+        "hip_roll_l",
+        "hip_yaw_l",
+        "knee_l",
+        "ankle_pitch_l",
+        "ankle_roll_l",
+        "hip_pitch_r",
+        "hip_roll_r",
+        "hip_yaw_r",
+        "knee_r",
+        "ankle_pitch_r",
+        "ankle_roll_r"
+      ],
+      "coupling_domain": "body.stability"
+    }
+  ],
+  "compatible_combinations": [
+    {
+      "combination_id": "independent-arms",
+      "bindings": [
+        {"resource_id": "LA", "role": "left_arm", "access": "DRIVE"},
+        {"resource_id": "LH", "role": "left_hand", "access": "DRIVE"},
+        {"resource_id": "RA", "role": "right_arm", "access": "DRIVE"},
+        {"resource_id": "RH", "role": "right_hand", "access": "DRIVE"}
+      ],
+      "conditions": [
+        {"id": "generic/workspaces_clear@1", "args": []},
+        {"id": "generic/support_stable@1", "args": []}
+      ]
+    },
+    {
+      "combination_id": "independent-arms-approach",
+      "bindings": [
+        {"resource_id": "LA", "role": "left_arm", "access": "DRIVE"},
+        {"resource_id": "LH", "role": "left_hand", "access": "DRIVE"},
+        {"resource_id": "RA", "role": "right_arm", "access": "DRIVE"}
+      ],
+      "conditions": [
+        {"id": "generic/workspaces_clear@1", "args": []},
+        {"id": "generic/support_stable@1", "args": []}
+      ]
+    },
+    {
+      "combination_id": "carry-with-support",
+      "bindings": [
+        {"resource_id": "RA", "role": "arm", "access": "DRIVE"},
+        {"resource_id": "W", "role": "waist", "access": "DRIVE"},
+        {"resource_id": "RH", "role": "hand", "access": "DEPEND"},
+        {"resource_id": "L", "role": "support", "access": "MAINTAINED"}
+      ],
+      "conditions": [
+        {"id": "generic/resource_retention_valid@1", "args": ["RH"]},
+        {"id": "generic/support_stable@1", "args": []}
+      ]
+    },
+    {
+      "combination_id": "insertion-with-guarded-drawer",
+      "bindings": [
+        {"resource_id": "LA", "role": "supporting_arm", "access": "DEPEND"},
+        {"resource_id": "LH", "role": "supporting_hand", "access": "DEPEND"},
+        {"resource_id": "RA", "role": "arm", "access": "DRIVE"},
+        {"resource_id": "W", "role": "waist", "access": "DRIVE"},
+        {"resource_id": "RH", "role": "hand", "access": "DEPEND"},
+        {"resource_id": "L", "role": "support", "access": "MAINTAINED"}
+      ],
+      "conditions": [
+        {"id": "generic/drawer_stable@1", "args": []},
+        {"id": "generic/workspaces_clear@1", "args": []},
+        {"id": "generic/support_stable@1", "args": []}
+      ]
+    },
+    {
+      "combination_id": "staging-with-guarded-drawer",
+      "bindings": [
+        {"resource_id": "LA", "role": "supporting_arm", "access": "DEPEND"},
+        {"resource_id": "LH", "role": "supporting_hand", "access": "DEPEND"},
+        {"resource_id": "RA", "role": "arm", "access": "DRIVE"},
+        {"resource_id": "RH", "role": "hand", "access": "DEPEND"},
+        {"resource_id": "L", "role": "support", "access": "MAINTAINED"}
+      ],
+      "conditions": [
+        {"id": "generic/drawer_stable@1", "args": []},
+        {"id": "generic/workspaces_clear@1", "args": []},
+        {"id": "generic/support_stable@1", "args": []}
+      ]
+    },
+    {
+      "combination_id": "release-with-guarded-drawer",
+      "bindings": [
+        {"resource_id": "LA", "role": "supporting_arm", "access": "DEPEND"},
+        {"resource_id": "LH", "role": "supporting_hand", "access": "DEPEND"},
+        {"resource_id": "RA", "role": "arm", "access": "DRIVE"},
+        {"resource_id": "RH", "role": "hand", "access": "TAKEOVER"},
+        {"resource_id": "L", "role": "support", "access": "MAINTAINED"}
+      ],
+      "conditions": [
+        {"id": "generic/drawer_stable@1", "args": []},
+        {"id": "generic/workspaces_clear@1", "args": []},
+        {"id": "generic/support_stable@1", "args": []}
+      ]
+    },
+    {
+      "combination_id": "release-in-place-with-guarded-drawer",
+      "bindings": [
+        {"resource_id": "LA", "role": "supporting_arm", "access": "DEPEND"},
+        {"resource_id": "LH", "role": "supporting_hand", "access": "DEPEND"},
+        {"resource_id": "RH", "role": "hand", "access": "TAKEOVER"},
+        {"resource_id": "L", "role": "support", "access": "MAINTAINED"}
+      ],
+      "conditions": [
+        {"id": "generic/drawer_stable@1", "args": []},
+        {"id": "generic/workspaces_clear@1", "args": []},
+        {"id": "generic/support_stable@1", "args": []}
+      ]
+    }
+  ],
+  "sensors": [
+    {
+      "sensor_id": "head.camera",
+      "resource_id": "E",
+      "information": ["VISUAL_SEMANTIC", "POSE"],
+      "available": true,
+      "frame_id": "camera.optical",
+      "calibration_rev": "cal.sim.1"
+    },
+    {
+      "sensor_id": "body.joints",
+      "resource_id": "L",
+      "information": ["PROPRIOCEPTION"],
+      "available": true
+    },
+    {
+      "sensor_id": "right.hand.encoders",
+      "resource_id": "RH",
+      "information": ["PROPRIOCEPTION"],
+      "available": true
+    },
+    {
+      "sensor_id": "left.hand.encoders",
+      "resource_id": "LH",
+      "information": ["PROPRIOCEPTION"],
+      "available": true
+    },
+    {
+      "sensor_id": "right.hand.tactile",
+      "resource_id": "RH",
+      "information": ["FORCE_TACTILE"],
+      "available": false
+    },
+    {
+      "sensor_id": "left.hand.tactile",
+      "resource_id": "LH",
+      "information": ["FORCE_TACTILE"],
+      "available": false
+    },
+    {
+      "sensor_id": "left.arm.encoders",
+      "resource_id": "LA",
+      "information": ["PROPRIOCEPTION"],
+      "available": true
+    },
+    {
+      "sensor_id": "right.arm.encoders",
+      "resource_id": "RA",
+      "information": ["PROPRIOCEPTION"],
+      "available": true
+    },
+    {
+      "sensor_id": "waist.encoders",
+      "resource_id": "W",
+      "information": ["PROPRIOCEPTION"],
+      "available": true
+    }
+  ],
+  "s0_profiles": [
+    {
+      "profile_id": "body.manip",
+      "mode_class": "COMPLIANCE",
+      "scope_kinds": ["MANIPULATOR", "END_EFFECTOR", "TORSO"],
+      "params_schema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false},
+      "allowed_verbs": []
+    },
+    {
+      "profile_id": "hand.retain",
+      "mode_class": "RETENTION",
+      "scope_kinds": ["END_EFFECTOR"],
+      "params_schema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false},
+      "allowed_verbs": ["HOLD"]
+    },
+    {
+      "profile_id": "arm.hold",
+      "mode_class": "POSE_HOLD",
+      "scope_kinds": ["MANIPULATOR", "TORSO"],
+      "params_schema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false},
+      "allowed_verbs": ["HOLD"]
+    },
+    {
+      "profile_id": "support.balance",
+      "mode_class": "BALANCE",
+      "scope_kinds": ["SUPPORT", "TORSO"],
+      "params_schema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false},
+      "allowed_verbs": ["HOLD"]
+    },
+    {
+      "profile_id": "support.walk",
+      "mode_class": "LOCOMOTION_TRACKING",
+      "scope_kinds": ["SUPPORT"],
+      "params_schema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false},
+      "allowed_verbs": []
+    },
+    {
+      "profile_id": "body.protect",
+      "mode_class": "PROTECTIVE",
+      "scope_kinds": ["MANIPULATOR", "END_EFFECTOR", "TORSO", "SUPPORT"],
+      "params_schema": {
+        "type": "object",
+        "properties": {"speed_scale": {"type": "number", "exclusiveMinimum": 0, "maximum": 1}},
+        "required": [],
+        "additionalProperties": false
+      },
+      "allowed_verbs": ["SLOW", "STOP"]
+    },
+    {
+      "profile_id": "body.rest",
+      "mode_class": "REST",
+      "scope_kinds": ["MANIPULATOR", "END_EFFECTOR", "TORSO", "SUPPORT"],
+      "params_schema": {
+        "type": "object",
+        "properties": {"damping_scale": {"type": "number", "minimum": 0, "maximum": 1}},
+        "required": [],
+        "additionalProperties": false
+      },
+      "allowed_verbs": ["SWITCH_PROFILE"]
+    }
+  ],
+  "limits": {
+    "max_mode_duration_ms": 2000,
+    "max_apply_within_ms": 500,
+    "constraints": {"envelope_id": "sim.fixture.v1"}
+  }
+}

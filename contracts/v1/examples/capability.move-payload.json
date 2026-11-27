@@ -1,0 +1,72 @@
+{
+  "protocol_version": "1.0.0",
+  "capability_id": "tvla.move_payload",
+  "capability_revision": "1",
+  "provider_id": "policy.local",
+  "policy_version": "design.1",
+  "schema_digest": "sha256:e9e4c34a7ffb48aceb04496eb604530053d504d1ae2e769ae83e5c19d3d2233a",
+  "description": "将已受控的物体送入目标区域，手部由本地控制器维持。",
+  "interaction": "EXECUTION",
+  "parameter_schema": {
+    "type": "object",
+    "properties": {
+      "target_id": {"type": "string", "minLength": 1},
+      "destination_id": {"type": "string", "minLength": 1}
+    },
+    "required": ["target_id", "destination_id"],
+    "additionalProperties": false
+  },
+  "result_schema": {
+    "type": "object",
+    "properties": {"entity_id": {"type": "string", "minLength": 1}},
+    "required": [],
+    "additionalProperties": false
+  },
+  "body_requirements": {
+    "resource_kinds": ["MANIPULATOR", "END_EFFECTOR", "SUPPORT", "SENSOR"],
+    "required_profiles": ["hand.retain", "support.balance"]
+  },
+  "semantics": {
+    "temporal_form": "TRANSIENT",
+    "composition": "ATOMIC",
+    "resources": [
+      {"role": "arm", "access": "DRIVE", "required": true, "kind": "MANIPULATOR"},
+      {"role": "waist", "access": "DRIVE", "required": false, "kind": "TORSO"},
+      {"role": "hand", "access": "DEPEND", "required": true, "kind": "END_EFFECTOR"},
+      {"role": "support", "access": "MAINTAINED", "required": true, "kind": "SUPPORT"},
+      {"role": "camera", "access": "OBSERVE", "required": true, "kind": "SENSOR"}
+    ],
+    "information": [
+      {"kind": "POSE", "source_role": "camera", "required": true, "max_age_ms": 250},
+      {"kind": "PROPRIOCEPTION", "source_role": "arm", "required": true, "max_age_ms": 250},
+      {"kind": "VISUAL_SEMANTIC", "source_role": "camera", "required": true, "max_age_ms": 250},
+      {"kind": "FORCE_TACTILE", "source_role": "hand", "required": false, "max_age_ms": 250}
+    ],
+    "contact": {"regime": "SUSTAINED", "payload": "CARRY"},
+    "grounding": {
+      "target_params": ["target_id", "destination_id"],
+      "accepted_kinds": ["mask_ref", "bbox", "point_2d", "pose_3d"]
+    },
+    "preconditions": [
+      {"id": "generic/mounted_on@1", "args": ["hand", "arm"]},
+      {"id": "generic/retention_valid@1", "args": ["$.target_id"]},
+      {"id": "generic/contact_evidence_available@1", "args": ["retained-load-observation@1"]}
+    ],
+    "effects": [
+      {
+        "predicate": {"id": "generic/in_region@1", "args": ["$.target_id", "$.destination_id"]},
+        "evidence_spec": "identity-and-pose@1"
+      }
+    ],
+    "state_left": [
+      {"role": "arm", "disposition": "RELEASED"},
+      {"role": "waist", "disposition": "RELEASED"},
+      {"role": "hand", "disposition": "KEEP_MAINTAINED", "mode_class": "RETENTION"},
+      {"role": "support", "disposition": "KEEP_MAINTAINED", "mode_class": "BALANCE"},
+      {"role": "camera", "disposition": "RELEASED"}
+    ]
+  },
+  "limits": {"max_runtime_ms": 8000, "start_within_ms": 700, "safety_profiles": ["body.manip"]},
+  "cancellation": {"strategy": "STOP_AND_HOLD", "max_quiesce_ms": 1200, "fallback_profile": "body.protect"},
+  "extensions": {"x-therblig": {"code": "TL", "catalog_revision": "0.1.0"}}
+}

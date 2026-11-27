@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "event.schema.json",
+  "oneOf": [{"$ref": "#/$defs/Event"}, {"$ref": "#/$defs/ProtectionReceipt"}],
+  "$defs": {
+    "Event": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
+        "event_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "producer": {"$ref": "common.schema.json#/$defs/Producer"},
+        "kind": {"$ref": "common.schema.json#/$defs/ReasonCode"},
+        "domain": {"enum": ["USER", "BODY", "WORLD", "EXECUTION"]},
+        "observed_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+        "scope": {"$ref": "common.schema.json#/$defs/Scope"},
+        "priority": {"enum": ["INFO", "URGENT", "SAFETY"]},
+        "evidence_refs": {
+          "type": "array",
+          "items": {"$ref": "common.schema.json#/$defs/Id"},
+          "uniqueItems": true
+        },
+        "payload": {"$ref": "common.schema.json#/$defs/DataMap"},
+        "protection_ref": {"$ref": "common.schema.json#/$defs/Id"},
+        "interrupt": {
+          "type": "object",
+          "properties": {
+            "reason_code": {"$ref": "common.schema.json#/$defs/ReasonCode"},
+            "disposition": {"enum": ["REEVALUATE", "CANCEL_AFFECTED"]},
+            "affected_execution_ids": {
+              "type": "array",
+              "items": {"$ref": "common.schema.json#/$defs/Id"},
+              "uniqueItems": true
+            },
+            "goal_revision_hint": {"type": "integer", "minimum": 0}
+          },
+          "required": ["reason_code", "disposition", "affected_execution_ids"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "protocol_version",
+        "event_id",
+        "producer",
+        "kind",
+        "domain",
+        "observed_at",
+        "scope",
+        "priority",
+        "evidence_refs",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "ProtectionReceipt": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
+        "protection_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "producer": {"$ref": "common.schema.json#/$defs/Producer"},
+        "event_ref": {"$ref": "common.schema.json#/$defs/Id"},
+        "level": {"enum": ["SLOW", "SOFT_HOLD", "STOP_LATCHED"]},
+        "scope": {
+          "$ref": "common.schema.json#/$defs/Scope",
+          "properties": {"resource_ids": {"minItems": 1}}
+        },
+        "applied_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+        "protection_epoch": {"type": "integer", "minimum": 0}
+      },
+      "required": [
+        "protocol_version",
+        "protection_id",
+        "producer",
+        "event_ref",
+        "level",
+        "scope",
+        "applied_at",
+        "protection_epoch"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

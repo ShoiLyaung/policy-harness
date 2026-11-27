@@ -1,0 +1,226 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mode-request.schema.json",
+  "oneOf": [{"$ref": "#/$defs/ModeRequest"}, {"$ref": "#/$defs/ModeStatus"}],
+  "$defs": {
+    "ModeRequest": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
+        "request_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "idempotency_key": {"$ref": "common.schema.json#/$defs/Id"},
+        "issued_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+        "start_deadline": {"$ref": "common.schema.json#/$defs/Timestamp"},
+        "requester": {"$ref": "common.schema.json#/$defs/Id"},
+        "body_ref": {"$ref": "common.schema.json#/$defs/BodyRef"},
+        "scope": {
+          "type": "array",
+          "items": {"$ref": "common.schema.json#/$defs/Id"},
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "mode": {"enum": ["HOLD", "SLOW", "STOP", "SWITCH_PROFILE"]},
+        "profile_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "bounded_params": {
+          "type": "object",
+          "properties": {
+            "speed_scale": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+            "damping_scale": {"type": "number", "minimum": 0, "maximum": 1}
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "apply_within_ms": {"type": "integer", "minimum": 1},
+        "duration_ms": {"type": "integer", "minimum": 1},
+        "expected_protection_epoch": {"type": "integer", "minimum": 0},
+        "reason_code": {"$ref": "common.schema.json#/$defs/ReasonCode"},
+        "related_execution_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "event_ref": {"$ref": "common.schema.json#/$defs/Id"}
+      },
+      "required": [
+        "protocol_version",
+        "request_id",
+        "idempotency_key",
+        "issued_at",
+        "start_deadline",
+        "requester",
+        "body_ref",
+        "scope",
+        "mode",
+        "bounded_params",
+        "apply_within_ms",
+        "duration_ms",
+        "expected_protection_epoch",
+        "reason_code"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"mode": {"const": "SWITCH_PROFILE"}}, "required": ["mode"]},
+          "then": {"required": ["profile_id"]}
+        },
+        {
+          "if": {"properties": {"mode": {"const": "SLOW"}}, "required": ["mode"]},
+          "then": {
+            "properties": {
+              "bounded_params": {"required": ["speed_scale"], "not": {"anyOf": [{"required": ["damping_scale"]}]}}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"mode": {"const": "STOP"}}, "required": ["mode"]},
+          "then": {"properties": {"bounded_params": {"maxProperties": 0}}}
+        },
+        {
+          "if": {"properties": {"mode": {"enum": ["HOLD", "SWITCH_PROFILE"]}}, "required": ["mode"]},
+          "then": {
+            "properties": {"bounded_params": {"not": {"anyOf": [{"required": ["speed_scale"]}]}}}
+          }
+        }
+      ]
+    },
+    "ModeStatus": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
+        "request_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "state": {"enum": ["REQUESTED", "ACCEPTED", "APPLIED", "EXPIRED", "SUPERSEDED", "REJECTED"]},
+        "actual_scope": {
+          "type": "array",
+          "items": {"$ref": "common.schema.json#/$defs/Id"},
+          "uniqueItems": true
+        },
+        "controller_epoch": {"type": "integer", "minimum": 0},
+        "protection_epoch": {"type": "integer", "minimum": 0},
+        "timestamps": {
+          "type": "object",
+          "properties": {
+            "requested_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+            "accepted_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+            "applied_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+            "expired_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+            "superseded_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+            "rejected_at": {"$ref": "common.schema.json#/$defs/Timestamp"}
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "reason": {"$ref": "common.schema.json#/$defs/ReasonCode"},
+        "measured_state_ref": {"$ref": "common.schema.json#/$defs/Id"}
+      },
+      "required": [
+        "protocol_version",
+        "request_id",
+        "state",
+        "actual_scope",
+        "controller_epoch",
+        "protection_epoch",
+        "timestamps",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"state": {"const": "REQUESTED"}}, "required": ["state"]},
+          "then": {
+            "properties": {
+              "timestamps": {
+                "required": ["requested_at"],
+                "not": {
+                  "anyOf": [
+                    {"required": ["accepted_at"]},
+                    {"required": ["applied_at"]},
+                    {"required": ["expired_at"]},
+                    {"required": ["superseded_at"]},
+                    {"required": ["rejected_at"]}
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"state": {"const": "ACCEPTED"}}, "required": ["state"]},
+          "then": {
+            "properties": {
+              "timestamps": {
+                "required": ["requested_at", "accepted_at"],
+                "not": {
+                  "anyOf": [
+                    {"required": ["applied_at"]},
+                    {"required": ["expired_at"]},
+                    {"required": ["superseded_at"]},
+                    {"required": ["rejected_at"]}
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"state": {"const": "APPLIED"}}, "required": ["state"]},
+          "then": {
+            "properties": {
+              "timestamps": {
+                "required": ["requested_at", "accepted_at", "applied_at"],
+                "not": {
+                  "anyOf": [
+                    {"required": ["expired_at"]},
+                    {"required": ["superseded_at"]},
+                    {"required": ["rejected_at"]}
+                  ]
+                }
+              },
+              "actual_scope": {"minItems": 1}
+            },
+            "required": ["measured_state_ref"]
+          }
+        },
+        {
+          "if": {"properties": {"state": {"const": "EXPIRED"}}, "required": ["state"]},
+          "then": {
+            "properties": {
+              "timestamps": {
+                "required": ["requested_at", "accepted_at", "applied_at", "expired_at"],
+                "not": {"anyOf": [{"required": ["superseded_at"]}, {"required": ["rejected_at"]}]}
+              },
+              "actual_scope": {"minItems": 1}
+            },
+            "required": ["measured_state_ref"]
+          }
+        },
+        {
+          "if": {"properties": {"state": {"const": "SUPERSEDED"}}, "required": ["state"]},
+          "then": {
+            "properties": {
+              "timestamps": {
+                "required": ["requested_at", "accepted_at", "applied_at", "superseded_at"],
+                "not": {"anyOf": [{"required": ["expired_at"]}, {"required": ["rejected_at"]}]}
+              },
+              "actual_scope": {"minItems": 1}
+            },
+            "required": ["measured_state_ref"]
+          }
+        },
+        {
+          "if": {"properties": {"state": {"const": "REJECTED"}}, "required": ["state"]},
+          "then": {
+            "properties": {
+              "timestamps": {
+                "required": ["requested_at", "rejected_at"],
+                "not": {
+                  "anyOf": [
+                    {"required": ["accepted_at"]},
+                    {"required": ["applied_at"]},
+                    {"required": ["expired_at"]},
+                    {"required": ["superseded_at"]}
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

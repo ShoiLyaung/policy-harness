@@ -1,0 +1,145 @@
+{
+  "protocol_version": "1.0.0",
+  "execution_id": "exec.r1.01",
+  "invocation_id": "inv.r1.01",
+  "body_ref": {"body_id": "g1-inspire", "profile_revision": "1"},
+  "state": "CANCELED",
+  "revision": 5,
+  "admitted_at": {"t": 1020000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "started_at": {"t": 1040000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "updated_at": {"t": 1290000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "leases": [],
+  "cancel": {
+    "state": "COMPLETED",
+    "requested_at": {"t": 1190000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+    "accepted_at": {"t": 1200000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+    "completed_at": {"t": 1290000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1}
+  },
+  "terminal_at": {"t": 1290000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "result": {
+    "protocol_version": "1.0.0",
+    "terminal_state": "CANCELED",
+    "reason_code": "protect/preempted",
+    "completed_at": {"t": 1290000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+    "effects_reported": [
+      {
+        "predicate": {"id": "generic/controlled@1", "args": ["cup.red"]},
+        "value": "UNKNOWN",
+        "evidence_refs": ["obs.stop.01"]
+      }
+    ],
+    "evidence": {
+      "observations": [
+        {
+          "observation_id": "obs.stop.01",
+          "captured_at": {"t": 1260000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+          "source": {"id": "s0.instance", "boot_id": "controller.01"},
+          "frame_id": "body.base",
+          "units": "1",
+          "calibration_rev": "cal.sim.1",
+          "payload_ref": "evidence.stop.01"
+        }
+      ],
+      "controller_summary": {
+        "body_id": "g1-inspire",
+        "state_ref": "state.stop.01",
+        "stable": true,
+        "summary": "右臂静稳，接触由右手维持，待复核所持物体身份。",
+        "execution_id": "exec.r1.01",
+        "record_id": "s0.record.terminal.01",
+        "source": {"id": "s0.instance", "boot_id": "controller.01"},
+        "captured_at": {"t": 1290000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+        "activated": true,
+        "resources": [
+          {
+            "resource_id": "RA",
+            "grants": [{"access": "DRIVE", "controller_epoch": 3, "generation": 11}],
+            "disposition": "RELEASED",
+            "final_owner": "s0.local",
+            "final_generation": 13
+          },
+          {
+            "resource_id": "RH",
+            "grants": [{"access": "DRIVE", "controller_epoch": 3, "generation": 12}],
+            "disposition": "MAINTAINED",
+            "final_owner": "s0.local",
+            "final_generation": 17,
+            "maintained_token": "retention.17"
+          },
+          {
+            "resource_id": "E",
+            "grants": [{"access": "OBSERVE", "controller_epoch": 3, "generation": 2}],
+            "disposition": "RELEASED",
+            "final_owner": "s0.local",
+            "final_generation": 3
+          }
+        ]
+      }
+    },
+    "resource_dispositions": [
+      {
+        "resource_id": "RA",
+        "disposition": "RELEASED",
+        "s0_record_ref": "s0.record.terminal.01",
+        "final_owner": "s0.local"
+      },
+      {
+        "resource_id": "RH",
+        "disposition": "MAINTAINED",
+        "maintained_token": "retention.17",
+        "s0_record_ref": "s0.record.terminal.01",
+        "final_owner": "s0.local"
+      },
+      {
+        "resource_id": "E",
+        "disposition": "RELEASED",
+        "s0_record_ref": "s0.record.terminal.01",
+        "final_owner": "s0.local"
+      }
+    ],
+    "quiescence": {"controller_epoch": 3, "measured_state_ref": "state.stop.01", "protection_epoch": 4},
+    "outputs": {},
+    "execution_id": "exec.r1.01",
+    "body_ref": {"body_id": "g1-inspire", "profile_revision": "1"},
+    "acquired_resources": ["RA", "RH", "E"]
+  },
+  "core_evidence": {
+    "availability": "AVAILABLE",
+    "body_ref": {"body_id": "g1-inspire", "profile_revision": "1"},
+    "source": {"id": "s0.instance", "boot_id": "controller.01"},
+    "captured_at": {"t": 1290000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+    "controller_epoch": 3,
+    "protection_epoch": 4,
+    "boot_fenced": false,
+    "measured_state_ref": "state.stop.01",
+    "resources": [
+      {
+        "resource_id": "RA",
+        "owner": "s0.local",
+        "mode_class": "POSE_HOLD",
+        "stable": "TRUE",
+        "active_claims": [],
+        "dependent_execution_ids": [],
+        "protection_ids": ["protect.04"]
+      },
+      {
+        "resource_id": "RH",
+        "owner": "s0.local",
+        "mode_class": "RETENTION",
+        "stable": "TRUE",
+        "active_claims": [],
+        "dependent_execution_ids": [],
+        "protection_ids": ["protect.04"]
+      },
+      {
+        "resource_id": "E",
+        "owner": "s0.local",
+        "mode_class": "SENSOR_STREAM",
+        "stable": "TRUE",
+        "active_claims": [],
+        "dependent_execution_ids": [],
+        "protection_ids": []
+      }
+    ]
+  }
+}

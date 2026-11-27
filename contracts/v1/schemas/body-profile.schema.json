@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "body-profile.schema.json",
+  "type": "object",
+  "properties": {
+    "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
+    "body_id": {"$ref": "common.schema.json#/$defs/Id"},
+    "profile_revision": {"$ref": "common.schema.json#/$defs/Id"},
+    "resources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "resource_id": {"$ref": "common.schema.json#/$defs/Id"},
+          "kind": {"$ref": "common.schema.json#/$defs/ResourceKind"},
+          "axes": {
+            "type": "array",
+            "items": {"$ref": "common.schema.json#/$defs/Id"},
+            "uniqueItems": true
+          },
+          "coupling_domain": {"$ref": "common.schema.json#/$defs/Id"},
+          "parent_resource_id": {"$ref": "common.schema.json#/$defs/Id"}
+        },
+        "required": ["resource_id", "kind", "axes"],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {"properties": {"kind": {"const": "SENSOR"}}},
+            "then": {"properties": {"axes": {"maxItems": 0}}}
+          }
+        ]
+      },
+      "minItems": 1
+    },
+    "compatible_combinations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "combination_id": {"$ref": "common.schema.json#/$defs/Id"},
+          "bindings": {
+            "type": "array",
+            "items": {"$ref": "common.schema.json#/$defs/ResourceBinding"},
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "conditions": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/PredicateRef"}}
+        },
+        "required": ["combination_id", "bindings", "conditions"],
+        "additionalProperties": false
+      }
+    },
+    "sensors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "sensor_id": {"$ref": "common.schema.json#/$defs/Id"},
+          "resource_id": {"$ref": "common.schema.json#/$defs/Id"},
+          "information": {
+            "type": "array",
+            "items": {"$ref": "common.schema.json#/$defs/InformationKind"},
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "available": {"type": "boolean"},
+          "frame_id": {"$ref": "common.schema.json#/$defs/FrameRef"},
+          "calibration_rev": {"$ref": "common.schema.json#/$defs/Id"}
+        },
+        "required": ["sensor_id", "resource_id", "information", "available"],
+        "additionalProperties": false
+      }
+    },
+    "s0_profiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "profile_id": {"$ref": "common.schema.json#/$defs/Id"},
+          "mode_class": {"$ref": "common.schema.json#/$defs/Id"},
+          "allowed_verbs": {
+            "type": "array",
+            "items": {"enum": ["HOLD", "SLOW", "STOP", "SWITCH_PROFILE"]},
+            "uniqueItems": true
+          },
+          "scope_kinds": {
+            "type": "array",
+            "items": {"$ref": "common.schema.json#/$defs/ResourceKind"},
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "params_schema": {"$ref": "common.schema.json#/$defs/EmbeddedSchema"}
+        },
+        "required": ["profile_id", "mode_class", "allowed_verbs", "scope_kinds", "params_schema"],
+        "additionalProperties": false
+      }
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "max_mode_duration_ms": {"type": "integer", "minimum": 1},
+        "max_apply_within_ms": {"type": "integer", "minimum": 1},
+        "constraints": {"$ref": "common.schema.json#/$defs/DataMap"}
+      },
+      "required": ["max_mode_duration_ms", "max_apply_within_ms", "constraints"],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "protocol_version",
+    "body_id",
+    "profile_revision",
+    "resources",
+    "compatible_combinations",
+    "sensors",
+    "s0_profiles",
+    "limits"
+  ],
+  "additionalProperties": false
+}

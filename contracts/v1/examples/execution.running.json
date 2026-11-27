@@ -1,0 +1,76 @@
+{
+  "protocol_version": "1.0.0",
+  "execution_id": "exec.r1.01",
+  "invocation_id": "inv.r1.01",
+  "body_ref": {"body_id": "g1-inspire", "profile_revision": "1"},
+  "state": "RUNNING",
+  "revision": 2,
+  "admitted_at": {"t": 1020000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "started_at": {"t": 1040000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "updated_at": {"t": 1110000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "progress": {
+    "phase": "approach",
+    "fraction": 0.4,
+    "observed_at": {"t": 1100000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1}
+  },
+  "leases": [
+    {
+      "resource_id": "RA",
+      "role": "arm",
+      "access": "DRIVE",
+      "execution_id": "exec.r1.01",
+      "controller_epoch": 3,
+      "generation": 11,
+      "expires_at": {"t": 1490000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1}
+    },
+    {
+      "resource_id": "RH",
+      "role": "hand",
+      "access": "DRIVE",
+      "execution_id": "exec.r1.01",
+      "controller_epoch": 3,
+      "generation": 12,
+      "expires_at": {"t": 1490000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1}
+    }
+  ],
+  "cancel": {"state": "NONE"},
+  "core_evidence": {
+    "availability": "AVAILABLE",
+    "body_ref": {"body_id": "g1-inspire", "profile_revision": "1"},
+    "source": {"id": "s0.instance", "boot_id": "controller.01"},
+    "captured_at": {"t": 1110000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+    "controller_epoch": 3,
+    "protection_epoch": 3,
+    "boot_fenced": false,
+    "measured_state_ref": "state.running.01",
+    "resources": [
+      {
+        "resource_id": "RA",
+        "owner": "exec.r1.01",
+        "mode_class": "TRACKING",
+        "stable": "FALSE",
+        "active_claims": [{"execution_id": "exec.r1.01", "access": "DRIVE", "generation": 11}],
+        "dependent_execution_ids": [],
+        "protection_ids": []
+      },
+      {
+        "resource_id": "RH",
+        "owner": "exec.r1.01",
+        "mode_class": "TRACKING",
+        "stable": "FALSE",
+        "active_claims": [{"execution_id": "exec.r1.01", "access": "DRIVE", "generation": 12}],
+        "dependent_execution_ids": [],
+        "protection_ids": []
+      },
+      {
+        "resource_id": "E",
+        "owner": "s0.local",
+        "mode_class": "SENSOR_STREAM",
+        "stable": "TRUE",
+        "active_claims": [{"execution_id": "exec.r1.01", "access": "OBSERVE", "generation": 2}],
+        "dependent_execution_ids": [],
+        "protection_ids": []
+      }
+    ]
+  }
+}

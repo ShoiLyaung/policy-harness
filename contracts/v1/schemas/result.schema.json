@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "result.schema.json",
+  "type": "object",
+  "properties": {
+    "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
+    "execution_id": {"$ref": "common.schema.json#/$defs/Id"},
+    "body_ref": {"$ref": "common.schema.json#/$defs/BodyRef"},
+    "terminal_state": {"enum": ["SUCCEEDED", "FAILED", "CANCELED"]},
+    "reason_code": {"$ref": "common.schema.json#/$defs/ReasonCode"},
+    "completed_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+    "acquired_resources": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/Id"}, "uniqueItems": true},
+    "effects_reported": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "predicate": {"$ref": "common.schema.json#/$defs/PredicateRef"},
+          "value": {"$ref": "common.schema.json#/$defs/Truth"},
+          "evidence_refs": {
+            "type": "array",
+            "items": {"$ref": "common.schema.json#/$defs/Id"},
+            "uniqueItems": true
+          }
+        },
+        "required": ["predicate", "value", "evidence_refs"],
+        "additionalProperties": false
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "properties": {
+        "observations": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/Observation"}},
+        "controller_summary": {
+          "type": "object",
+          "properties": {
+            "body_id": {"$ref": "common.schema.json#/$defs/Id"},
+            "execution_id": {"$ref": "common.schema.json#/$defs/Id"},
+            "record_id": {"$ref": "common.schema.json#/$defs/Id"},
+            "source": {"$ref": "common.schema.json#/$defs/Source"},
+            "captured_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+            "activated": {"type": "boolean"},
+            "resources": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "resource_id": {"$ref": "common.schema.json#/$defs/Id"},
+                  "settled": {"type": "boolean"},
+                  "grants": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "access": {"$ref": "common.schema.json#/$defs/Access"},
+                        "controller_epoch": {"type": "integer", "minimum": 0},
+                        "generation": {"type": "integer", "minimum": 1}
+                      },
+                      "required": ["access", "controller_epoch", "generation"],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1,
+                    "uniqueItems": true
+                  },
+                  "disposition": {"enum": ["RELEASED", "MAINTAINED", "TRANSFERRED", "QUARANTINED"]},
+                  "final_owner": {"$ref": "common.schema.json#/$defs/Id"},
+                  "final_generation": {"type": "integer", "minimum": 1},
+                  "maintained_token": {"$ref": "common.schema.json#/$defs/Id"}
+                },
+                "required": ["resource_id", "grants", "disposition", "final_owner", "final_generation"],
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "if": {"properties": {"disposition": {"const": "QUARANTINED"}}},
+                    "then": {"properties": {"settled": {"const": false}}},
+                    "else": {"properties": {"settled": {"const": true}}}
+                  },
+                  {
+                    "if": {
+                      "properties": {"disposition": {"const": "MAINTAINED"}},
+                      "required": ["disposition"]
+                    },
+                    "then": {"required": ["maintained_token"]},
+                    "else": {"not": {"anyOf": [{"required": ["maintained_token"]}]}}
+                  }
+                ]
+              },
+              "uniqueItems": true
+            },
+            "state_ref": {"$ref": "common.schema.json#/$defs/Id"},
+            "stable": {"type": "boolean"},
+            "summary": {"type": "string", "minLength": 1}
+          },
+          "required": [
+            "body_id",
+            "execution_id",
+            "record_id",
+            "source",
+            "captured_at",
+            "activated",
+            "resources",
+            "state_ref",
+            "stable",
+            "summary"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": ["observations", "controller_summary"],
+      "additionalProperties": false
+    },
+    "resource_dispositions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "resource_id": {"$ref": "common.schema.json#/$defs/Id"},
+          "disposition": {"enum": ["RELEASED", "MAINTAINED", "TRANSFERRED", "QUARANTINED"]},
+          "s0_record_ref": {"$ref": "common.schema.json#/$defs/Id"},
+          "final_owner": {"$ref": "common.schema.json#/$defs/Id"},
+          "maintained_token": {"$ref": "common.schema.json#/$defs/Id"},
+          "recipient_owner": {"$ref": "common.schema.json#/$defs/Id"},
+          "new_generation": {"type": "integer", "minimum": 1}
+        },
+        "required": ["resource_id", "disposition", "s0_record_ref", "final_owner"],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {"disposition": {"const": "MAINTAINED"}},
+              "required": ["disposition"]
+            },
+            "then": {"required": ["maintained_token"]},
+            "else": {"not": {"anyOf": [{"required": ["maintained_token"]}]}}
+          },
+          {
+            "if": {
+              "properties": {"disposition": {"const": "TRANSFERRED"}},
+              "required": ["disposition"]
+            },
+            "then": {"required": ["recipient_owner", "new_generation"]},
+            "else": {
+              "not": {"anyOf": [{"required": ["recipient_owner"]}, {"required": ["new_generation"]}]}
+            }
+          }
+        ]
+      },
+      "uniqueItems": true
+    },
+    "quiescence": {
+      "type": "object",
+      "properties": {
+        "controller_epoch": {"type": "integer", "minimum": 0},
+        "protection_epoch": {"type": "integer", "minimum": 0},
+        "measured_state_ref": {"$ref": "common.schema.json#/$defs/Id"}
+      },
+      "required": ["controller_epoch", "protection_epoch", "measured_state_ref"],
+      "additionalProperties": false
+    },
+    "outputs": {"$ref": "common.schema.json#/$defs/ProviderPayload"}
+  },
+  "required": [
+    "protocol_version",
+    "execution_id",
+    "body_ref",
+    "terminal_state",
+    "reason_code",
+    "completed_at",
+    "acquired_resources",
+    "effects_reported",
+    "evidence",
+    "resource_dispositions",
+    "quiescence"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {"acquired_resources": {"maxItems": 0}},
+        "required": ["acquired_resources"]
+      },
+      "then": {
+        "properties": {
+          "resource_dispositions": {"maxItems": 0},
+          "evidence": {"properties": {"controller_summary": {"properties": {"resources": {"maxItems": 0}}}}}
+        }
+      },
+      "else": {
+        "properties": {
+          "resource_dispositions": {"minItems": 1},
+          "evidence": {"properties": {"controller_summary": {"properties": {"resources": {"minItems": 1}}}}}
+        }
+      }
+    }
+  ]
+}

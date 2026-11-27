@@ -1,0 +1,24 @@
+{
+  "protocol_version": "1.0.0",
+  "event_id": "event.correction.01",
+  "producer": {"id": "monitor.local", "boot_id": "monitor.01", "sequence": 17},
+  "kind": "user/correction",
+  "domain": "USER",
+  "observed_at": {"t": 1160000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "scope": {
+    "body_id": "g1-inspire",
+    "resource_ids": ["RA", "RH"],
+    "task_id": "task.cups",
+    "execution_ids": ["exec.r1.01"]
+  },
+  "priority": "URGENT",
+  "evidence_refs": ["obs.asr.01"],
+  "payload": {"utterance": "不是红杯，是蓝杯", "candidate_entity_id": "cup.blue"},
+  "protection_ref": "protect.04",
+  "interrupt": {
+    "reason_code": "user/correction",
+    "disposition": "CANCEL_AFFECTED",
+    "affected_execution_ids": ["exec.r1.01"],
+    "goal_revision_hint": 1
+  }
+}
