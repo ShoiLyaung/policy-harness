@@ -1,0 +1,19 @@
+# Local configuration and runtime artifacts
+/configs/local.json
+/outputs/
+
+# Python environments, caches, and build artifacts
+.venv*/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Adapter dependencies
+node_modules/
