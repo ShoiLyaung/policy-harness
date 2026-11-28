@@ -1,0 +1,945 @@
+{
+  "protocol_version": "1.0.0",
+  "body_id": "g1-inspire",
+  "profile_revision": "3",
+  "resources": [
+    {"resource_id": "E", "kind": "SENSOR", "axes": []},
+    {
+      "resource_id": "LA",
+      "kind": "MANIPULATOR",
+      "axes": [
+        "shoulder_pitch_l",
+        "shoulder_roll_l",
+        "shoulder_yaw_l",
+        "elbow_l",
+        "wrist_roll_l",
+        "wrist_pitch_l",
+        "wrist_yaw_l"
+      ],
+      "coupling_domain": "body.stability"
+    },
+    {
+      "resource_id": "RA",
+      "kind": "MANIPULATOR",
+      "axes": [
+        "shoulder_pitch_r",
+        "shoulder_roll_r",
+        "shoulder_yaw_r",
+        "elbow_r",
+        "wrist_roll_r",
+        "wrist_pitch_r",
+        "wrist_yaw_r"
+      ],
+      "coupling_domain": "body.stability"
+    },
+    {
+      "resource_id": "LH",
+      "kind": "END_EFFECTOR",
+      "axes": ["little_l", "ring_l", "middle_l", "index_l", "thumb_flex_l", "thumb_rotate_l"],
+      "axis_roles": {
+        "little": "little_l",
+        "ring": "ring_l",
+        "middle": "middle_l",
+        "index": "index_l",
+        "thumb_flex": "thumb_flex_l",
+        "thumb_rotate": "thumb_rotate_l"
+      },
+      "coupling_domain": "body.stability",
+      "parent_resource_id": "LA"
+    },
+    {
+      "resource_id": "RH",
+      "kind": "END_EFFECTOR",
+      "axes": ["little_r", "ring_r", "middle_r", "index_r", "thumb_flex_r", "thumb_rotate_r"],
+      "axis_roles": {
+        "little": "little_r",
+        "ring": "ring_r",
+        "middle": "middle_r",
+        "index": "index_r",
+        "thumb_flex": "thumb_flex_r",
+        "thumb_rotate": "thumb_rotate_r"
+      },
+      "coupling_domain": "body.stability",
+      "parent_resource_id": "RA"
+    },
+    {
+      "resource_id": "W",
+      "kind": "TORSO",
+      "axes": ["waist_yaw", "waist_roll", "waist_pitch"],
+      "coupling_domain": "body.stability"
+    },
+    {
+      "resource_id": "L",
+      "kind": "SUPPORT",
+      "axes": [
+        "hip_pitch_l",
+        "hip_roll_l",
+        "hip_yaw_l",
+        "knee_l",
+        "ankle_pitch_l",
+        "ankle_roll_l",
+        "hip_pitch_r",
+        "hip_roll_r",
+        "hip_yaw_r",
+        "knee_r",
+        "ankle_pitch_r",
+        "ankle_roll_r"
+      ],
+      "coupling_domain": "body.stability"
+    }
+  ],
+  "compatible_combinations": [
+    {
+      "combination_id": "independent-arms",
+      "bindings": [
+        {"resource_id": "LA", "role": "left_arm", "access": "DRIVE"},
+        {"resource_id": "LH", "role": "left_hand", "access": "DRIVE"},
+        {"resource_id": "RA", "role": "right_arm", "access": "DRIVE"},
+        {"resource_id": "RH", "role": "right_hand", "access": "DRIVE"}
+      ],
+      "conditions": [
+        {"id": "generic/workspaces_clear@1", "args": []},
+        {"id": "generic/support_stable@1", "args": []}
+      ]
+    },
+    {
+      "combination_id": "independent-arms-approach",
+      "bindings": [
+        {"resource_id": "LA", "role": "left_arm", "access": "DRIVE"},
+        {"resource_id": "LH", "role": "left_hand", "access": "DRIVE"},
+        {"resource_id": "RA", "role": "right_arm", "access": "DRIVE"}
+      ],
+      "conditions": [
+        {"id": "generic/workspaces_clear@1", "args": []},
+        {"id": "generic/support_stable@1", "args": []}
+      ]
+    },
+    {
+      "combination_id": "carry-with-support",
+      "bindings": [
+        {"resource_id": "RA", "role": "arm", "access": "DRIVE"},
+        {"resource_id": "W", "role": "waist", "access": "DRIVE"},
+        {"resource_id": "RH", "role": "hand", "access": "DEPEND"},
+        {"resource_id": "L", "role": "support", "access": "MAINTAINED"}
+      ],
+      "conditions": [
+        {"id": "generic/resource_retention_valid@1", "args": ["RH"]},
+        {"id": "generic/support_stable@1", "args": []}
+      ]
+    },
+    {
+      "combination_id": "insertion-with-guarded-drawer",
+      "bindings": [
+        {"resource_id": "LA", "role": "supporting_arm", "access": "DEPEND"},
+        {"resource_id": "LH", "role": "supporting_hand", "access": "DEPEND"},
+        {"resource_id": "RA", "role": "arm", "access": "DRIVE"},
+        {"resource_id": "W", "role": "waist", "access": "DRIVE"},
+        {"resource_id": "RH", "role": "hand", "access": "DEPEND"},
+        {"resource_id": "L", "role": "support", "access": "MAINTAINED"}
+      ],
+      "conditions": [
+        {"id": "generic/drawer_stable@1", "args": []},
+        {"id": "generic/workspaces_clear@1", "args": []},
+        {"id": "generic/support_stable@1", "args": []}
+      ]
+    },
+    {
+      "combination_id": "staging-with-guarded-drawer",
+      "bindings": [
+        {"resource_id": "LA", "role": "supporting_arm", "access": "DEPEND"},
+        {"resource_id": "LH", "role": "supporting_hand", "access": "DEPEND"},
+        {"resource_id": "RA", "role": "arm", "access": "DRIVE"},
+        {"resource_id": "RH", "role": "hand", "access": "DEPEND"},
+        {"resource_id": "L", "role": "support", "access": "MAINTAINED"}
+      ],
+      "conditions": [
+        {"id": "generic/drawer_stable@1", "args": []},
+        {"id": "generic/workspaces_clear@1", "args": []},
+        {"id": "generic/support_stable@1", "args": []}
+      ]
+    },
+    {
+      "combination_id": "release-with-guarded-drawer",
+      "bindings": [
+        {"resource_id": "LA", "role": "supporting_arm", "access": "DEPEND"},
+        {"resource_id": "LH", "role": "supporting_hand", "access": "DEPEND"},
+        {"resource_id": "RA", "role": "arm", "access": "DRIVE"},
+        {"resource_id": "RH", "role": "hand", "access": "TAKEOVER"},
+        {"resource_id": "L", "role": "support", "access": "MAINTAINED"}
+      ],
+      "conditions": [
+        {"id": "generic/drawer_stable@1", "args": []},
+        {"id": "generic/workspaces_clear@1", "args": []},
+        {"id": "generic/support_stable@1", "args": []}
+      ]
+    },
+    {
+      "combination_id": "release-in-place-with-guarded-drawer",
+      "bindings": [
+        {"resource_id": "LA", "role": "supporting_arm", "access": "DEPEND"},
+        {"resource_id": "LH", "role": "supporting_hand", "access": "DEPEND"},
+        {"resource_id": "RH", "role": "hand", "access": "TAKEOVER"},
+        {"resource_id": "L", "role": "support", "access": "MAINTAINED"}
+      ],
+      "conditions": [
+        {"id": "generic/drawer_stable@1", "args": []},
+        {"id": "generic/workspaces_clear@1", "args": []},
+        {"id": "generic/support_stable@1", "args": []}
+      ]
+    }
+  ],
+  "sensors": [
+    {
+      "sensor_id": "head.camera",
+      "resource_id": "E",
+      "information": ["VISUAL_SEMANTIC", "POSE"],
+      "available": true,
+      "frame_id": "camera.optical",
+      "calibration_rev": "cal.sim.1"
+    },
+    {
+      "sensor_id": "body.joints",
+      "resource_id": "L",
+      "information": ["PROPRIOCEPTION"],
+      "available": true
+    },
+    {
+      "sensor_id": "right.hand.encoders",
+      "resource_id": "RH",
+      "information": ["PROPRIOCEPTION"],
+      "available": true
+    },
+    {
+      "sensor_id": "left.hand.encoders",
+      "resource_id": "LH",
+      "information": ["PROPRIOCEPTION"],
+      "available": true
+    },
+    {
+      "sensor_id": "right.hand.force",
+      "resource_id": "RH",
+      "information": ["FORCE_TACTILE"],
+      "available": true,
+      "measurement_method": "DEDICATED_SENSOR",
+      "sensing_location": "ACTUATOR_AXIAL",
+      "contact_localization": false,
+      "calibration_rev": "rh56dfx-axial-reference@1",
+      "channels": [
+        {
+          "channel_id": "little",
+          "axis_id": "little_r",
+          "quantity": "FORCE",
+          "raw_type": "INTEGER",
+          "units": "count",
+          "range": {"min": 0, "max": 1000},
+          "calibration_model": {"status": "UNCALIBRATED"}
+        },
+        {
+          "channel_id": "ring",
+          "axis_id": "ring_r",
+          "quantity": "FORCE",
+          "raw_type": "INTEGER",
+          "units": "count",
+          "range": {"min": 0, "max": 1000},
+          "calibration_model": {"status": "UNCALIBRATED"}
+        },
+        {
+          "channel_id": "middle",
+          "axis_id": "middle_r",
+          "quantity": "FORCE",
+          "raw_type": "INTEGER",
+          "units": "count",
+          "range": {"min": 0, "max": 1000},
+          "calibration_model": {
+            "kind": "LINEAR",
+            "a": 0.0065,
+            "b": 0.018,
+            "output_units": "N",
+            "revision": "correll-2603.08988v1-table1",
+            "status": "THIRD_PARTY_MEASURED",
+            "fit": {"r2_min": 0.98, "r2": 0.986, "instrument": "Shimpo FGV-10XY"},
+            "source": "https://arxiv.org/html/2603.08988v1#S2"
+          }
+        },
+        {
+          "channel_id": "index",
+          "axis_id": "index_r",
+          "quantity": "FORCE",
+          "raw_type": "INTEGER",
+          "units": "count",
+          "range": {"min": 0, "max": 1000},
+          "calibration_model": {
+            "kind": "LINEAR",
+            "a": 0.0075,
+            "b": -0.414,
+            "output_units": "N",
+            "revision": "correll-2603.08988v1-table1",
+            "status": "THIRD_PARTY_MEASURED",
+            "fit": {"r2_min": 0.98, "r2": 0.987, "instrument": "Shimpo FGV-10XY"},
+            "source": "https://arxiv.org/html/2603.08988v1#S2"
+          }
+        },
+        {
+          "channel_id": "thumb_bend",
+          "axis_id": "thumb_flex_r",
+          "quantity": "FORCE",
+          "raw_type": "INTEGER",
+          "units": "count",
+          "range": {"min": 0, "max": 1000},
+          "calibration_model": {
+            "kind": "LINEAR",
+            "a": 0.0125,
+            "b": 0.384,
+            "output_units": "N",
+            "revision": "correll-2603.08988v1-table1",
+            "status": "THIRD_PARTY_MEASURED",
+            "fit": {"r2_min": 0.98, "r2": 0.993, "instrument": "Shimpo FGV-10XY"},
+            "source": "https://arxiv.org/html/2603.08988v1#S2"
+          }
+        },
+        {
+          "channel_id": "thumb_rotate",
+          "axis_id": "thumb_rotate_r",
+          "quantity": "FORCE",
+          "raw_type": "INTEGER",
+          "units": "count",
+          "range": {"min": 0, "max": 1000},
+          "calibration_model": {"status": "UNCALIBRATED"}
+        }
+      ],
+      "rate": {
+        "status": "UNSPECIFIED",
+        "reference_observations": [
+          {
+            "kind": "LOOP_RATE",
+            "value": 163,
+            "units": "Hz",
+            "context": "Correll 实验室 RH56DFX 食指阶跃测试中，其接口的读写循环频率。",
+            "source": "https://arxiv.org/html/2603.08988v1#S2",
+            "status": "THIRD_PARTY_MEASURED"
+          },
+          {
+            "kind": "COMMAND_TO_FIRST_READING",
+            "value": 66,
+            "units": "ms",
+            "approximate": true,
+            "context": "Correll 实验室同一阶跃实验中，从发送命令到首次传感回读的近似间隔。",
+            "source": "https://arxiv.org/html/2603.08988v1#S2",
+            "status": "THIRD_PARTY_MEASURED"
+          }
+        ]
+      },
+      "calibration": {
+        "required": true,
+        "preconditions": ["hand_unloaded", "no_finger_contact"],
+        "procedure_ref": "GESTURE_FORCE_CLB"
+      },
+      "caveats": [
+        {
+          "code": "sensor_mount",
+          "detail": "厂商 FAQ 称六个压力传感器“分别位于每个微型伺服电缸的尾端”。测量经连杆传递的执行器轴向载荷；接触位置改变会改变读数，手指表面无传感器，六路均不能定位接触。",
+          "source": "https://www.inspire-robots.com/support/FAQ/dexterous%20hands/"
+        },
+        {
+          "code": "sensing_method",
+          "detail": "厂商文章说明“采用力传感器方案”。CURRENT(m) 是独立电流读数，作代理须另行验证。",
+          "source": "https://www.inspire-robots.com/news/industry%20news/2024-12-27/247.html"
+        },
+        {"code": "register_map", "detail": "FORCE_ACT(0..5) 为 0–1000 的无量纲原始计数。按通道顺序使用地址 1582–1593，每通道两个地址。"},
+        {"code": "manual_convention", "detail": "中文手册把数值称作指尖握力并标 g，该单位说明不可靠；资料中的 0.5 N 分辨率也未经本机验证。"},
+        {
+          "code": "per_channel_scale",
+          "detail": "在论文测力计工况下，raw=1000 对应食指约 7.1 N、中指约 6.5 N、拇指弯曲约 12.9 N。两手档案引用同一第三方实验，阈值按各手和接触工况核验。小指、无名指和拇指旋转未报告拟合，现场标定前仅用相对计数阈值。",
+          "source": "https://arxiv.org/html/2603.08988v1#S2"
+        },
+        {
+          "code": "closing_overshoot",
+          "detail": "第三方实测高速闭合出现明显载荷超调。首次接触前切入低速，接触与建立保持期间持续低速；本机时延预算须实测。",
+          "source": "https://arxiv.org/html/2603.08988v1#S2"
+        },
+        {"code": "model_mapping", "detail": "系列中文手册只列 DF/BF；与具体 RH56DFX 单元对应的寄存器配置待铭牌或厂商核对。"}
+      ],
+      "spec_source": {
+        "document": "仿人五指灵巧手 RH56 系列用户手册（中文，PRJ-02-TS-U-001）",
+        "version": "V1.0.9",
+        "section": "§1.1、§1.3、§2.4.6、§2.4.12、§2.4.16",
+        "retrieved_at": "2026-11-28",
+        "accessed": true,
+        "access_note": "仅据此核对寄存器、厂商标称值与空载校零流程。2026-09 英文手册链接不可达，未读。"
+      },
+      "validation_status": "DATASHEET_DECLARED"
+    },
+    {
+      "sensor_id": "right.hand.current",
+      "resource_id": "RH",
+      "information": ["PROPRIOCEPTION"],
+      "available": true,
+      "measurement_method": "ACTUATOR_CURRENT_PROXY",
+      "channels": [
+        {
+          "channel_id": "little",
+          "axis_id": "little_r",
+          "quantity": "CURRENT",
+          "units": "mA",
+          "range": {"min": 0, "max": 1000}
+        },
+        {
+          "channel_id": "ring",
+          "axis_id": "ring_r",
+          "quantity": "CURRENT",
+          "units": "mA",
+          "range": {"min": 0, "max": 1000}
+        },
+        {
+          "channel_id": "middle",
+          "axis_id": "middle_r",
+          "quantity": "CURRENT",
+          "units": "mA",
+          "range": {"min": 0, "max": 1000}
+        },
+        {
+          "channel_id": "index",
+          "axis_id": "index_r",
+          "quantity": "CURRENT",
+          "units": "mA",
+          "range": {"min": 0, "max": 1000}
+        },
+        {
+          "channel_id": "thumb_bend",
+          "axis_id": "thumb_flex_r",
+          "quantity": "CURRENT",
+          "units": "mA",
+          "range": {"min": 0, "max": 1000}
+        },
+        {
+          "channel_id": "thumb_rotate",
+          "axis_id": "thumb_rotate_r",
+          "quantity": "CURRENT",
+          "units": "mA",
+          "range": {"min": 0, "max": 1000}
+        }
+      ],
+      "rate": {"status": "UNSPECIFIED"},
+      "caveats": [
+        {
+          "code": "independent_current",
+          "detail": "CURRENT(0..5) 是只读电缸电流，地址 1594–1605。CURRENT_LIMIT(m) 单独执行过流保护。"
+        },
+        {"code": "proxy_validation", "detail": "DATASHEET_DECLARED 适用于电流读数；以电流推断接触或力须另行验证。"}
+      ],
+      "spec_source": {
+        "document": "仿人五指灵巧手 RH56 系列用户手册（中文，PRJ-02-TS-U-001）",
+        "version": "V1.0.9",
+        "section": "§2.4.7、§2.4.17、§2.4.19",
+        "retrieved_at": "2026-11-28",
+        "accessed": true,
+        "access_note": "2026-09 英文手册链接不可达，未读。"
+      },
+      "validation_status": "DATASHEET_DECLARED"
+    },
+    {
+      "sensor_id": "left.hand.force",
+      "resource_id": "LH",
+      "information": ["FORCE_TACTILE"],
+      "available": true,
+      "measurement_method": "DEDICATED_SENSOR",
+      "sensing_location": "ACTUATOR_AXIAL",
+      "contact_localization": false,
+      "calibration_rev": "rh56dfx-axial-reference@1",
+      "channels": [
+        {
+          "channel_id": "little",
+          "axis_id": "little_l",
+          "quantity": "FORCE",
+          "raw_type": "INTEGER",
+          "units": "count",
+          "range": {"min": 0, "max": 1000},
+          "calibration_model": {"status": "UNCALIBRATED"}
+        },
+        {
+          "channel_id": "ring",
+          "axis_id": "ring_l",
+          "quantity": "FORCE",
+          "raw_type": "INTEGER",
+          "units": "count",
+          "range": {"min": 0, "max": 1000},
+          "calibration_model": {"status": "UNCALIBRATED"}
+        },
+        {
+          "channel_id": "middle",
+          "axis_id": "middle_l",
+          "quantity": "FORCE",
+          "raw_type": "INTEGER",
+          "units": "count",
+          "range": {"min": 0, "max": 1000},
+          "calibration_model": {
+            "kind": "LINEAR",
+            "a": 0.0065,
+            "b": 0.018,
+            "output_units": "N",
+            "revision": "correll-2603.08988v1-table1",
+            "status": "THIRD_PARTY_MEASURED",
+            "fit": {"r2_min": 0.98, "r2": 0.986, "instrument": "Shimpo FGV-10XY"},
+            "source": "https://arxiv.org/html/2603.08988v1#S2"
+          }
+        },
+        {
+          "channel_id": "index",
+          "axis_id": "index_l",
+          "quantity": "FORCE",
+          "raw_type": "INTEGER",
+          "units": "count",
+          "range": {"min": 0, "max": 1000},
+          "calibration_model": {
+            "kind": "LINEAR",
+            "a": 0.0075,
+            "b": -0.414,
+            "output_units": "N",
+            "revision": "correll-2603.08988v1-table1",
+            "status": "THIRD_PARTY_MEASURED",
+            "fit": {"r2_min": 0.98, "r2": 0.987, "instrument": "Shimpo FGV-10XY"},
+            "source": "https://arxiv.org/html/2603.08988v1#S2"
+          }
+        },
+        {
+          "channel_id": "thumb_bend",
+          "axis_id": "thumb_flex_l",
+          "quantity": "FORCE",
+          "raw_type": "INTEGER",
+          "units": "count",
+          "range": {"min": 0, "max": 1000},
+          "calibration_model": {
+            "kind": "LINEAR",
+            "a": 0.0125,
+            "b": 0.384,
+            "output_units": "N",
+            "revision": "correll-2603.08988v1-table1",
+            "status": "THIRD_PARTY_MEASURED",
+            "fit": {"r2_min": 0.98, "r2": 0.993, "instrument": "Shimpo FGV-10XY"},
+            "source": "https://arxiv.org/html/2603.08988v1#S2"
+          }
+        },
+        {
+          "channel_id": "thumb_rotate",
+          "axis_id": "thumb_rotate_l",
+          "quantity": "FORCE",
+          "raw_type": "INTEGER",
+          "units": "count",
+          "range": {"min": 0, "max": 1000},
+          "calibration_model": {"status": "UNCALIBRATED"}
+        }
+      ],
+      "rate": {
+        "status": "UNSPECIFIED",
+        "reference_observations": [
+          {
+            "kind": "LOOP_RATE",
+            "value": 163,
+            "units": "Hz",
+            "context": "Correll 实验室 RH56DFX 食指阶跃测试中，其接口的读写循环频率。",
+            "source": "https://arxiv.org/html/2603.08988v1#S2",
+            "status": "THIRD_PARTY_MEASURED"
+          },
+          {
+            "kind": "COMMAND_TO_FIRST_READING",
+            "value": 66,
+            "units": "ms",
+            "approximate": true,
+            "context": "Correll 实验室同一阶跃实验中，从发送命令到首次传感回读的近似间隔。",
+            "source": "https://arxiv.org/html/2603.08988v1#S2",
+            "status": "THIRD_PARTY_MEASURED"
+          }
+        ]
+      },
+      "calibration": {
+        "required": true,
+        "preconditions": ["hand_unloaded", "no_finger_contact"],
+        "procedure_ref": "GESTURE_FORCE_CLB"
+      },
+      "caveats": [
+        {
+          "code": "sensor_mount",
+          "detail": "厂商 FAQ 称六个压力传感器“分别位于每个微型伺服电缸的尾端”。测量经连杆传递的执行器轴向载荷；接触位置改变会改变读数，手指表面无传感器，六路均不能定位接触。",
+          "source": "https://www.inspire-robots.com/support/FAQ/dexterous%20hands/"
+        },
+        {
+          "code": "sensing_method",
+          "detail": "厂商文章说明“采用力传感器方案”。CURRENT(m) 是独立电流读数，作代理须另行验证。",
+          "source": "https://www.inspire-robots.com/news/industry%20news/2024-12-27/247.html"
+        },
+        {"code": "register_map", "detail": "FORCE_ACT(0..5) 为 0–1000 的无量纲原始计数。按通道顺序使用地址 1582–1593，每通道两个地址。"},
+        {"code": "manual_convention", "detail": "中文手册把数值称作指尖握力并标 g，该单位说明不可靠；资料中的 0.5 N 分辨率也未经本机验证。"},
+        {
+          "code": "per_channel_scale",
+          "detail": "在论文测力计工况下，raw=1000 对应食指约 7.1 N、中指约 6.5 N、拇指弯曲约 12.9 N。两手档案引用同一第三方实验，阈值按各手和接触工况核验。小指、无名指和拇指旋转未报告拟合，现场标定前仅用相对计数阈值。",
+          "source": "https://arxiv.org/html/2603.08988v1#S2"
+        },
+        {
+          "code": "closing_overshoot",
+          "detail": "第三方实测高速闭合出现明显载荷超调。首次接触前切入低速，接触与建立保持期间持续低速；本机时延预算须实测。",
+          "source": "https://arxiv.org/html/2603.08988v1#S2"
+        },
+        {"code": "model_mapping", "detail": "系列中文手册只列 DF/BF；与具体 RH56DFX 单元对应的寄存器配置待铭牌或厂商核对。"}
+      ],
+      "spec_source": {
+        "document": "仿人五指灵巧手 RH56 系列用户手册（中文，PRJ-02-TS-U-001）",
+        "version": "V1.0.9",
+        "section": "§1.1、§1.3、§2.4.6、§2.4.12、§2.4.16",
+        "retrieved_at": "2026-11-28",
+        "accessed": true,
+        "access_note": "仅据此核对寄存器、厂商标称值与空载校零流程。2026-09 英文手册链接不可达，未读。"
+      },
+      "validation_status": "DATASHEET_DECLARED"
+    },
+    {
+      "sensor_id": "left.hand.current",
+      "resource_id": "LH",
+      "information": ["PROPRIOCEPTION"],
+      "available": true,
+      "measurement_method": "ACTUATOR_CURRENT_PROXY",
+      "channels": [
+        {
+          "channel_id": "little",
+          "axis_id": "little_l",
+          "quantity": "CURRENT",
+          "units": "mA",
+          "range": {"min": 0, "max": 1000}
+        },
+        {
+          "channel_id": "ring",
+          "axis_id": "ring_l",
+          "quantity": "CURRENT",
+          "units": "mA",
+          "range": {"min": 0, "max": 1000}
+        },
+        {
+          "channel_id": "middle",
+          "axis_id": "middle_l",
+          "quantity": "CURRENT",
+          "units": "mA",
+          "range": {"min": 0, "max": 1000}
+        },
+        {
+          "channel_id": "index",
+          "axis_id": "index_l",
+          "quantity": "CURRENT",
+          "units": "mA",
+          "range": {"min": 0, "max": 1000}
+        },
+        {
+          "channel_id": "thumb_bend",
+          "axis_id": "thumb_flex_l",
+          "quantity": "CURRENT",
+          "units": "mA",
+          "range": {"min": 0, "max": 1000}
+        },
+        {
+          "channel_id": "thumb_rotate",
+          "axis_id": "thumb_rotate_l",
+          "quantity": "CURRENT",
+          "units": "mA",
+          "range": {"min": 0, "max": 1000}
+        }
+      ],
+      "rate": {"status": "UNSPECIFIED"},
+      "caveats": [
+        {
+          "code": "independent_current",
+          "detail": "CURRENT(0..5) 是只读电缸电流，地址 1594–1605。CURRENT_LIMIT(m) 单独执行过流保护。"
+        },
+        {"code": "proxy_validation", "detail": "DATASHEET_DECLARED 适用于电流读数；以电流推断接触或力须另行验证。"}
+      ],
+      "spec_source": {
+        "document": "仿人五指灵巧手 RH56 系列用户手册（中文，PRJ-02-TS-U-001）",
+        "version": "V1.0.9",
+        "section": "§2.4.7、§2.4.17、§2.4.19",
+        "retrieved_at": "2026-11-28",
+        "accessed": true,
+        "access_note": "2026-09 英文手册链接不可达，未读。"
+      },
+      "validation_status": "DATASHEET_DECLARED"
+    },
+    {
+      "sensor_id": "right.hand.tactile",
+      "resource_id": "RH",
+      "information": ["FORCE_TACTILE"],
+      "available": false,
+      "caveats": [{"code": "variant_only", "detail": "RH56DFTP 触觉型配置分布式阵列，本档案按 DF 假设未配置该阵列。执行器尾部的轴向载荷通道另列。"}],
+      "spec_source": {
+        "document": "仿人五指灵巧手 RH56DFTP 系列用户手册（中文，PRJ-02-TS-U-010）",
+        "version": "V1.0.0",
+        "section": "§1.1–1.2、§2.6.20",
+        "retrieved_at": "2026-11-28",
+        "accessed": true,
+        "access_note": "2026-09 英文手册链接不可达，未读。"
+      }
+    },
+    {
+      "sensor_id": "left.hand.tactile",
+      "resource_id": "LH",
+      "information": ["FORCE_TACTILE"],
+      "available": false,
+      "caveats": [{"code": "variant_only", "detail": "RH56DFTP 触觉型配置分布式阵列，本档案按 DF 假设未配置该阵列。执行器尾部的轴向载荷通道另列。"}],
+      "spec_source": {
+        "document": "仿人五指灵巧手 RH56DFTP 系列用户手册（中文，PRJ-02-TS-U-010）",
+        "version": "V1.0.0",
+        "section": "§1.1–1.2、§2.6.20",
+        "retrieved_at": "2026-11-28",
+        "accessed": true,
+        "access_note": "2026-09 英文手册链接不可达，未读。"
+      }
+    },
+    {
+      "sensor_id": "left.arm.encoders",
+      "resource_id": "LA",
+      "information": ["PROPRIOCEPTION"],
+      "available": true
+    },
+    {
+      "sensor_id": "right.arm.encoders",
+      "resource_id": "RA",
+      "information": ["PROPRIOCEPTION"],
+      "available": true
+    },
+    {
+      "sensor_id": "waist.encoders",
+      "resource_id": "W",
+      "information": ["PROPRIOCEPTION"],
+      "available": true
+    },
+    {
+      "sensor_id": "body.imu",
+      "resource_id": "L",
+      "information": ["INERTIAL"],
+      "available": false,
+      "measurement_method": "DEDICATED_SENSOR",
+      "rate": {"status": "UNSPECIFIED"},
+      "validation_status": "DATASHEET_DECLARED",
+      "caveats": [
+        {
+          "code": "installation_needs_validation",
+          "detail": "安装参考系及本机采集通路待核验。",
+          "source": "https://github.com/unitreerobotics/unitree_ros2/blob/master/cyclonedds_ws/src/unitree/unitree_hg/msg/IMUState.msg"
+        }
+      ],
+      "spec_source": {
+        "document": "https://github.com/unitreerobotics/unitree_ros2/blob/master/cyclonedds_ws/src/unitree/unitree_hg/msg/IMUState.msg",
+        "version": "snapshot.2026-11-28",
+        "section": "quaternion, gyroscope, accelerometer, rpy, temperature",
+        "retrieved_at": "2026-11-28",
+        "accessed": true
+      }
+    },
+    {
+      "sensor_id": "body.joint_torque_estimate",
+      "resource_id": "L",
+      "information": ["PROPRIOCEPTION"],
+      "available": false,
+      "measurement_method": "MODEL_ESTIMATE",
+      "rate": {"status": "UNSPECIFIED"},
+      "validation_status": "NEEDS_VALIDATION",
+      "caveats": [
+        {
+          "code": "installation_needs_validation",
+          "detail": "逐电机估计量；资源为全身聚合遥测入口。碰撞残差用途待现场验证。",
+          "source": "https://github.com/unitreerobotics/unitree_ros2/blob/master/cyclonedds_ws/src/unitree/unitree_hg/msg/MotorState.msg"
+        }
+      ],
+      "spec_source": {
+        "document": "https://github.com/unitreerobotics/unitree_ros2/blob/master/cyclonedds_ws/src/unitree/unitree_hg/msg/MotorState.msg",
+        "version": "snapshot.2026-11-28",
+        "section": "tau_est",
+        "retrieved_at": "2026-11-28",
+        "accessed": true
+      }
+    },
+    {
+      "sensor_id": "body.motor_temperature",
+      "resource_id": "L",
+      "information": ["THERMAL"],
+      "available": false,
+      "measurement_method": "UNSPECIFIED",
+      "rate": {"status": "UNSPECIFIED"},
+      "validation_status": "NEEDS_VALIDATION",
+      "caveats": [
+        {
+          "code": "installation_needs_validation",
+          "detail": "逐电机字段的分量含义、单位与报警用途待验证。",
+          "source": "https://github.com/unitreerobotics/unitree_ros2/blob/master/cyclonedds_ws/src/unitree/unitree_hg/msg/MotorState.msg"
+        }
+      ],
+      "spec_source": {
+        "document": "https://github.com/unitreerobotics/unitree_ros2/blob/master/cyclonedds_ws/src/unitree/unitree_hg/msg/MotorState.msg",
+        "version": "snapshot.2026-11-28",
+        "section": "temperature",
+        "retrieved_at": "2026-11-28",
+        "accessed": true
+      }
+    },
+    {
+      "sensor_id": "body.foot_contact",
+      "resource_id": "L",
+      "information": ["PROPRIOCEPTION"],
+      "available": false,
+      "measurement_method": "MODEL_ESTIMATE",
+      "rate": {"status": "UNSPECIFIED"},
+      "validation_status": "NEEDS_VALIDATION",
+      "caveats": [
+        {
+          "code": "installation_needs_validation",
+          "detail": "无足底力字段。候选估计依赖运动学、关节力矩估计与惯性数据；尚无批准的替代路径。",
+          "source": "https://github.com/unitreerobotics/unitree_ros2/blob/master/cyclonedds_ws/src/unitree/unitree_hg/msg/LowState.msg"
+        }
+      ],
+      "spec_source": {
+        "document": "https://github.com/unitreerobotics/unitree_ros2/blob/master/cyclonedds_ws/src/unitree/unitree_hg/msg/LowState.msg",
+        "version": "snapshot.2026-11-28",
+        "section": "imu_state, motor_state",
+        "retrieved_at": "2026-11-28",
+        "accessed": true
+      }
+    },
+    {
+      "sensor_id": "head.depth",
+      "resource_id": "E",
+      "information": ["DEPTH"],
+      "available": false,
+      "measurement_method": "DEDICATED_SENSOR",
+      "rate": {"status": "UNSPECIFIED"},
+      "validation_status": "DATASHEET_DECLARED",
+      "caveats": [
+        {
+          "code": "installation_needs_validation",
+          "detail": "深度相机，具体型号、安装参考系及本机数据待核验。",
+          "source": "https://www.unitree.com/g1"
+        }
+      ],
+      "spec_source": {
+        "document": "https://www.unitree.com/g1",
+        "version": "snapshot.2026-11-28",
+        "section": "Sensing Sensor",
+        "retrieved_at": "2026-11-28",
+        "accessed": true
+      }
+    },
+    {
+      "sensor_id": "head.lidar",
+      "resource_id": "E",
+      "information": ["POINT_CLOUD"],
+      "available": false,
+      "measurement_method": "DEDICATED_SENSOR",
+      "rate": {"status": "UNSPECIFIED"},
+      "validation_status": "DATASHEET_DECLARED",
+      "caveats": [
+        {
+          "code": "installation_needs_validation",
+          "detail": "三维激光雷达，型号、点云标定及安装参考系待核验。",
+          "source": "https://www.unitree.com/g1"
+        }
+      ],
+      "spec_source": {
+        "document": "https://www.unitree.com/g1",
+        "version": "snapshot.2026-11-28",
+        "section": "Sensing Sensor",
+        "retrieved_at": "2026-11-28",
+        "accessed": true
+      }
+    },
+    {
+      "sensor_id": "head.microphones",
+      "resource_id": "E",
+      "information": ["AUDIO"],
+      "available": false,
+      "measurement_method": "DEDICATED_SENSOR",
+      "rate": {"status": "UNSPECIFIED"},
+      "validation_status": "DATASHEET_DECLARED",
+      "caveats": [
+        {
+          "code": "installation_needs_validation",
+          "detail": "四麦克风阵列，型号、安装参考系和本地采集待核验。",
+          "source": "https://www.unitree.com/g1"
+        }
+      ],
+      "spec_source": {
+        "document": "https://www.unitree.com/g1",
+        "version": "snapshot.2026-11-28",
+        "section": "Microphone Array",
+        "retrieved_at": "2026-11-28",
+        "accessed": true
+      }
+    }
+  ],
+  "s0_profiles": [
+    {
+      "profile_id": "body.manip",
+      "mode_class": "COMPLIANCE",
+      "scope_kinds": ["MANIPULATOR", "END_EFFECTOR", "TORSO"],
+      "params_schema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false},
+      "allowed_verbs": []
+    },
+    {
+      "profile_id": "hand.acquire_slow",
+      "mode_class": "COMPLIANCE",
+      "scope_kinds": ["MANIPULATOR", "END_EFFECTOR"],
+      "params_schema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false},
+      "allowed_verbs": []
+    },
+    {
+      "profile_id": "hand.retain",
+      "mode_class": "RETENTION",
+      "scope_kinds": ["END_EFFECTOR"],
+      "params_schema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false},
+      "allowed_verbs": ["HOLD"]
+    },
+    {
+      "profile_id": "arm.hold",
+      "mode_class": "POSE_HOLD",
+      "scope_kinds": ["MANIPULATOR", "TORSO"],
+      "params_schema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false},
+      "allowed_verbs": ["HOLD"]
+    },
+    {
+      "profile_id": "support.balance",
+      "mode_class": "BALANCE",
+      "scope_kinds": ["SUPPORT", "TORSO"],
+      "params_schema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false},
+      "allowed_verbs": ["HOLD"]
+    },
+    {
+      "profile_id": "support.walk",
+      "mode_class": "LOCOMOTION_TRACKING",
+      "scope_kinds": ["SUPPORT"],
+      "params_schema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false},
+      "allowed_verbs": []
+    },
+    {
+      "profile_id": "body.protect",
+      "mode_class": "PROTECTIVE",
+      "scope_kinds": ["MANIPULATOR", "END_EFFECTOR", "TORSO", "SUPPORT"],
+      "params_schema": {
+        "type": "object",
+        "properties": {"speed_scale": {"type": "number", "exclusiveMinimum": 0, "maximum": 1}},
+        "required": [],
+        "additionalProperties": false
+      },
+      "allowed_verbs": ["SLOW", "STOP"]
+    },
+    {
+      "profile_id": "body.rest",
+      "mode_class": "REST",
+      "scope_kinds": ["MANIPULATOR", "END_EFFECTOR", "TORSO", "SUPPORT"],
+      "params_schema": {
+        "type": "object",
+        "properties": {"damping_scale": {"type": "number", "minimum": 0, "maximum": 1}},
+        "required": [],
+        "additionalProperties": false
+      },
+      "allowed_verbs": ["SWITCH_PROFILE"]
+    }
+  ],
+  "limits": {
+    "max_mode_duration_ms": 2000,
+    "max_apply_within_ms": 500,
+    "constraints": {"envelope_id": "sim.fixture.v1"}
+  }
+}

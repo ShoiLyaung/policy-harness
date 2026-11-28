@@ -1,0 +1,220 @@
+{
+  "protocol_version": "1.0.0",
+  "capability_id": "tvla.open_drawer",
+  "capability_revision": "3",
+  "provider_id": "policy.local",
+  "policy_version": "design.1",
+  "schema_digest": "sha256:1f7e902cfc69e00fdfb1c56f431cbe00b8be635491bde6ff41140872968f4990",
+  "description": "在已绑定机构上执行开启过程，结束时报告开度和保留的约束。",
+  "interaction": "EXECUTION",
+  "parameter_schema": {
+    "type": "object",
+    "properties": {"target_id": {"type": "string", "minLength": 1}},
+    "required": ["target_id"],
+    "additionalProperties": false
+  },
+  "result_schema": {
+    "type": "object",
+    "properties": {"entity_id": {"type": "string", "minLength": 1}},
+    "required": [],
+    "additionalProperties": false
+  },
+  "body_requirements": {
+    "resource_kinds": ["MANIPULATOR", "END_EFFECTOR", "SENSOR"],
+    "required_profiles": ["arm.hold", "hand.acquire_slow", "hand.retain"]
+  },
+  "monitoring_requirements": {
+    "needs": [
+      {
+        "slot": "target_identity",
+        "kind_id": "generic/target_identity@1",
+        "required": true,
+        "on_coverage_loss": "SOFT_HOLD",
+        "arming_grace_policy_ref": "grace.target_identity@1",
+        "resource_roles": ["arm"],
+        "argument_bindings": [
+          {
+            "argument": "targets",
+            "source": "TARGET",
+            "selector": "$.target_id",
+            "cardinality": "MANY"
+          },
+          {
+            "argument": "forbidden_targets",
+            "source": "FORBIDDEN_TARGETS",
+            "selector": "forbidden_targets",
+            "cardinality": "MANY"
+          }
+        ],
+        "evidence_roles": ["camera"]
+      },
+      {
+        "slot": "motion_envelope",
+        "kind_id": "generic/motion_envelope@1",
+        "required": true,
+        "on_coverage_loss": "SLOW",
+        "arming_grace_policy_ref": "grace.motion_envelope@1",
+        "resource_roles": ["arm"],
+        "argument_bindings": [
+          {
+            "argument": "envelope_policy_ref",
+            "source": "CONSTANT",
+            "value": "open-drawer.motion_envelope@1",
+            "cardinality": "ONE"
+          }
+        ],
+        "evidence_roles": ["arm"]
+      },
+      {
+        "slot": "posture_balance",
+        "kind_id": "generic/posture_balance@1",
+        "required": true,
+        "on_coverage_loss": "SLOW",
+        "arming_grace_policy_ref": "grace.posture_balance@1",
+        "resource_roles": ["arm"],
+        "argument_bindings": [
+          {
+            "argument": "balance_policy_ref",
+            "source": "CONSTANT",
+            "value": "open-drawer.posture_balance@1",
+            "cardinality": "ONE"
+          }
+        ],
+        "evidence_roles": ["arm"]
+      },
+      {
+        "slot": "contact_force_envelope",
+        "kind_id": "generic/contact_force_envelope@1",
+        "required": true,
+        "on_coverage_loss": "SOFT_HOLD",
+        "arming_grace_policy_ref": "grace.contact_force_envelope@1",
+        "resource_roles": ["hand"],
+        "argument_bindings": [
+          {
+            "argument": "threshold_policy_ref",
+            "source": "CONSTANT",
+            "value": "open-drawer.contact_force_envelope@1",
+            "cardinality": "ONE"
+          },
+          {
+            "argument": "evidence_mode",
+            "source": "CONSTANT",
+            "value": "RAW_COUNT_RELATIVE",
+            "cardinality": "ONE"
+          },
+          {"argument": "channel_ids", "source": "CONSTANT", "value": ["index"], "cardinality": "MANY"}
+        ],
+        "evidence_roles": ["hand"]
+      },
+      {
+        "slot": "people_workspace",
+        "kind_id": "generic/people_workspace@1",
+        "required": true,
+        "on_coverage_loss": "SOFT_HOLD",
+        "arming_grace_policy_ref": "grace.people_workspace@1",
+        "resource_roles": ["arm"],
+        "argument_bindings": [
+          {
+            "argument": "workspace_policy_ref",
+            "source": "CONSTANT",
+            "value": "open-drawer.people_workspace@1",
+            "cardinality": "ONE"
+          }
+        ],
+        "evidence_roles": ["camera"]
+      },
+      {
+        "slot": "progress_duration",
+        "kind_id": "generic/progress_duration@1",
+        "required": true,
+        "on_coverage_loss": "SLOW",
+        "arming_grace_policy_ref": "grace.progress_duration@1",
+        "resource_roles": ["arm"],
+        "argument_bindings": [
+          {
+            "argument": "progress_policy_ref",
+            "source": "CONSTANT",
+            "value": "open-drawer.progress_duration@1",
+            "cardinality": "ONE"
+          }
+        ],
+        "evidence_roles": ["invocation"]
+      }
+    ]
+  },
+  "semantics": {
+    "temporal_form": "TRANSIENT",
+    "composition": "PROVIDER_COMPOSITE",
+    "resources": [
+      {"role": "arm", "access": "DRIVE", "required": true, "kind": "MANIPULATOR"},
+      {"role": "hand", "access": "DRIVE", "required": true, "kind": "END_EFFECTOR"},
+      {"role": "camera", "access": "OBSERVE", "required": true, "kind": "SENSOR"}
+    ],
+    "information": [
+      {"kind": "VISUAL_SEMANTIC", "source_role": "camera", "required": true, "max_age_ms": 250},
+      {"kind": "POSE", "source_role": "camera", "required": true, "max_age_ms": 250},
+      {"kind": "PROPRIOCEPTION", "source_role": "arm", "required": true, "max_age_ms": 250},
+      {"kind": "FORCE_TACTILE", "source_role": "hand", "required": false, "max_age_ms": 250},
+      {"kind": "TASK_CONTEXT", "source_role": "invocation", "required": true},
+      {"kind": "REFERENCE_STANDARD", "source_role": "reference", "required": true}
+    ],
+    "contact": {"regime": "CONSTRAINED", "payload": "NONE"},
+    "grounding": {
+      "target_params": ["target_id"],
+      "accepted_kinds": ["mask_ref", "bbox", "point_2d", "pose_3d"]
+    },
+    "preconditions": [
+      {"id": "generic/mounted_on@1", "args": ["hand", "arm"]},
+      {"id": "generic/handle_reachable@1", "args": ["$.target_id"]},
+      {
+        "id": "generic/contact_evidence_available@2",
+        "args": [
+          "hand",
+          {
+            "profile_id": "hand-actuator-axial-force@1",
+            "resource_kind": "END_EFFECTOR",
+            "information_kind": "FORCE_TACTILE",
+            "measurement_method": "DEDICATED_SENSOR",
+            "sensing_location": "ACTUATOR_AXIAL",
+            "contact_localization": false,
+            "quantity": "FORCE",
+            "raw_type": "INTEGER",
+            "raw_range": {"min": 0, "max": 1000},
+            "channel_ids": ["little", "ring", "middle", "index", "thumb_bend", "thumb_rotate"],
+            "channel_axis_roles": {
+              "little": "little",
+              "ring": "ring",
+              "middle": "middle",
+              "index": "index",
+              "thumb_bend": "thumb_flex",
+              "thumb_rotate": "thumb_rotate"
+            },
+            "available": true,
+            "raw_units": "count"
+          },
+          [
+            {
+              "profile_id": "visible-handle-contact@1",
+              "input_kinds": ["POSE", "PROPRIOCEPTION", "VISUAL_SEMANTIC"],
+              "validation_status": "NEEDS_VALIDATION"
+            }
+          ]
+        ]
+      }
+    ],
+    "effects": [
+      {
+        "predicate": {"id": "generic/opening_sufficient@1", "args": ["$.target_id"]},
+        "evidence_spec": "measured-aperture@1"
+      }
+    ],
+    "state_left": [
+      {"role": "arm", "disposition": "KEEP_MAINTAINED", "mode_class": "POSE_HOLD"},
+      {"role": "hand", "disposition": "KEEP_MAINTAINED", "mode_class": "RETENTION"},
+      {"role": "camera", "disposition": "RELEASED"}
+    ]
+  },
+  "limits": {"max_runtime_ms": 8000, "start_within_ms": 700, "safety_profiles": ["body.manip"]},
+  "cancellation": {"strategy": "STOP_AND_HOLD", "max_quiesce_ms": 1200, "fallback_profile": "body.protect"},
+  "extensions": {"x-therblig": {"code": "U", "catalog_revision": "0.2.0"}}
+}

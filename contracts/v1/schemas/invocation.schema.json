@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "invocation.schema.json",
+  "type": "object",
+  "properties": {
+    "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
+    "invocation_id": {"$ref": "common.schema.json#/$defs/Id"},
+    "idempotency_key": {"$ref": "common.schema.json#/$defs/Id"},
+    "issued_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+    "start_deadline": {"$ref": "common.schema.json#/$defs/Timestamp"},
+    "task_id": {"$ref": "common.schema.json#/$defs/Id"},
+    "goal_revision": {"type": "integer", "minimum": 0},
+    "plan_node_id": {"$ref": "common.schema.json#/$defs/Id"},
+    "attempt": {"type": "integer", "minimum": 1},
+    "parent_node_id": {"$ref": "common.schema.json#/$defs/Id"},
+    "capability_ref": {
+      "type": "object",
+      "properties": {
+        "provider_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "capability_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "capability_revision": {"$ref": "common.schema.json#/$defs/Id"},
+        "schema_digest": {"$ref": "common.schema.json#/$defs/Digest"}
+      },
+      "required": ["provider_id", "capability_id", "capability_revision", "schema_digest"],
+      "additionalProperties": false
+    },
+    "body_ref": {"$ref": "common.schema.json#/$defs/BodyRef"},
+    "params": {"$ref": "common.schema.json#/$defs/ProviderPayload"},
+    "bindings": {
+      "type": "array",
+      "items": {"$ref": "common.schema.json#/$defs/ResourceBinding"},
+      "uniqueItems": true
+    },
+    "targets": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/EntityRef"}},
+    "forbidden_targets": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/EntityRef"}},
+    "observation_refs": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/Id"}, "uniqueItems": true},
+    "timeout": {
+      "type": "object",
+      "properties": {
+        "max_runtime_ms": {"type": "integer", "minimum": 1},
+        "start_within_ms": {"type": "integer", "minimum": 1}
+      },
+      "required": ["max_runtime_ms", "start_within_ms"],
+      "additionalProperties": false
+    },
+    "safety": {
+      "type": "object",
+      "properties": {
+        "profile_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "expected_protection_epoch": {"type": "integer", "minimum": 0},
+        "constraints": {"$ref": "common.schema.json#/$defs/DataMap"}
+      },
+      "required": ["profile_id", "expected_protection_epoch", "constraints"],
+      "additionalProperties": false
+    },
+    "handoff_refs": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/Id"}, "uniqueItems": true}
+  },
+  "required": [
+    "protocol_version",
+    "invocation_id",
+    "idempotency_key",
+    "issued_at",
+    "start_deadline",
+    "task_id",
+    "goal_revision",
+    "plan_node_id",
+    "attempt",
+    "capability_ref",
+    "body_ref",
+    "params",
+    "bindings",
+    "targets",
+    "observation_refs",
+    "timeout",
+    "safety"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "bindings": {
+            "contains": {"properties": {"access": {"enum": ["DEPEND", "TAKEOVER"]}}, "required": ["access"]}
+          }
+        }
+      },
+      "then": {"required": ["handoff_refs"], "properties": {"handoff_refs": {"minItems": 1}}}
+    }
+  ],
+  "$defs": {
+    "LedgerRecord": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
+        "invocation_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "status": {"enum": ["PENDING", "REJECTED", "ADMITTED", "ABSENT"]},
+        "execution_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "reason_code": {"$ref": "common.schema.json#/$defs/ReasonCode"}
+      },
+      "required": ["protocol_version", "invocation_id", "status"],
+      "allOf": [
+        {
+          "if": {"properties": {"status": {"const": "ADMITTED"}}, "required": ["status"]},
+          "then": {"required": ["execution_id"]},
+          "else": {"not": {"anyOf": [{"required": ["execution_id"]}]}}
+        },
+        {
+          "if": {"properties": {"status": {"const": "REJECTED"}}, "required": ["status"]},
+          "then": {"required": ["reason_code"]},
+          "else": {"not": {"anyOf": [{"required": ["reason_code"]}]}}
+        }
+      ]
+    },
+    "InvocationLookup": {
+      "$ref": "#/$defs/LedgerRecord",
+      "properties": {
+        "checked_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+        "ledger_covered_from": {"$ref": "common.schema.json#/$defs/Timestamp"},
+        "core_evidence": {"$ref": "common.schema.json#/$defs/CoreEvidence"}
+      },
+      "required": ["checked_at", "ledger_covered_from", "core_evidence"],
+      "unevaluatedProperties": false
+    },
+    "AdmissionRecord": {
+      "$ref": "#/$defs/LedgerRecord",
+      "properties": {"status": {"enum": ["PENDING", "REJECTED", "ADMITTED"]}},
+      "unevaluatedProperties": false
+    }
+  }
+}

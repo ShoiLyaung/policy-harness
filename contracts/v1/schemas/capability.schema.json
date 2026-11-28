@@ -1,0 +1,306 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "capability.schema.json",
+  "type": "object",
+  "properties": {
+    "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
+    "capability_id": {"$ref": "common.schema.json#/$defs/Id"},
+    "capability_revision": {"$ref": "common.schema.json#/$defs/Id"},
+    "provider_id": {"$ref": "common.schema.json#/$defs/Id"},
+    "policy_version": {"$ref": "common.schema.json#/$defs/Id"},
+    "schema_digest": {"$ref": "common.schema.json#/$defs/Digest"},
+    "description": {"type": "string", "minLength": 1},
+    "interaction": {"enum": ["EXECUTION", "PREDICTION"]},
+    "parameter_schema": {"$ref": "common.schema.json#/$defs/EmbeddedSchema"},
+    "result_schema": {"$ref": "common.schema.json#/$defs/EmbeddedSchema"},
+    "body_requirements": {
+      "type": "object",
+      "properties": {
+        "resource_kinds": {
+          "type": "array",
+          "items": {"$ref": "common.schema.json#/$defs/ResourceKind"},
+          "uniqueItems": true
+        },
+        "required_profiles": {
+          "type": "array",
+          "items": {"$ref": "common.schema.json#/$defs/Id"},
+          "uniqueItems": true
+        }
+      },
+      "required": ["resource_kinds", "required_profiles"],
+      "additionalProperties": false
+    },
+    "monitoring_requirements": {
+      "type": "object",
+      "properties": {
+        "needs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "slot": {"$ref": "common.schema.json#/$defs/Id"},
+              "kind_id": {
+                "type": "string",
+                "pattern": "^(generic|x-[a-z0-9][a-z0-9.-]*)/[a-z][a-z0-9_]*@[1-9][0-9]*$"
+              },
+              "required": {"type": "boolean"},
+              "on_coverage_loss": {"enum": ["SLOW", "SOFT_HOLD"]},
+              "arming_grace_policy_ref": {"$ref": "common.schema.json#/$defs/Id"},
+              "resource_roles": {
+                "type": "array",
+                "items": {"$ref": "common.schema.json#/$defs/Id"},
+                "uniqueItems": true,
+                "minItems": 1
+              },
+              "argument_bindings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "argument": {"$ref": "common.schema.json#/$defs/Id"},
+                    "source": {
+                      "enum": [
+                        "PARAM",
+                        "TARGET",
+                        "FORBIDDEN_TARGETS",
+                        "RESOURCE",
+                        "OBSERVATION",
+                        "BODY_POLICY",
+                        "INVOCATION",
+                        "CONSTANT"
+                      ]
+                    },
+                    "selector": {"$ref": "common.schema.json#/$defs/Id"},
+                    "value": {},
+                    "cardinality": {"enum": ["ONE", "MANY"]}
+                  },
+                  "required": ["argument", "source", "cardinality"],
+                  "additionalProperties": false,
+                  "allOf": [
+                    {
+                      "if": {"properties": {"source": {"const": "CONSTANT"}}, "required": ["source"]},
+                      "then": {"required": ["value"], "not": {"required": ["selector"]}},
+                      "else": {"required": ["selector"], "not": {"required": ["value"]}}
+                    }
+                  ]
+                },
+                "uniqueItems": true,
+                "minItems": 1
+              },
+              "evidence_roles": {
+                "type": "array",
+                "items": {"$ref": "common.schema.json#/$defs/Id"},
+                "uniqueItems": true,
+                "minItems": 1
+              },
+              "approved_policy_ref": {"$ref": "common.schema.json#/$defs/Id"}
+            },
+            "required": ["slot", "kind_id", "required", "resource_roles", "argument_bindings", "evidence_roles"],
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {"properties": {"required": {"const": true}}, "required": ["required"]},
+                "then": {"required": ["on_coverage_loss", "arming_grace_policy_ref"]},
+                "else": {
+                  "not": {
+                    "anyOf": [{"required": ["on_coverage_loss"]}, {"required": ["arming_grace_policy_ref"]}]
+                  }
+                }
+              }
+            ]
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": ["needs"],
+      "additionalProperties": false
+    },
+    "semantics": {"$ref": "#/$defs/SemanticSpec"},
+    "limits": {
+      "type": "object",
+      "properties": {
+        "max_runtime_ms": {"type": "integer", "minimum": 1},
+        "start_within_ms": {"type": "integer", "minimum": 1},
+        "safety_profiles": {
+          "type": "array",
+          "items": {"$ref": "common.schema.json#/$defs/Id"},
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": ["max_runtime_ms", "start_within_ms", "safety_profiles"],
+      "additionalProperties": false
+    },
+    "cancellation": {
+      "type": "object",
+      "properties": {
+        "strategy": {"enum": ["STOP_AND_HOLD", "RETRACT_SAFE", "FINISH_SEGMENT"]},
+        "max_quiesce_ms": {"type": "integer", "minimum": 1},
+        "fallback_profile": {"$ref": "common.schema.json#/$defs/Id"}
+      },
+      "required": ["strategy", "max_quiesce_ms", "fallback_profile"],
+      "additionalProperties": false
+    },
+    "action_schema": {"$ref": "common.schema.json#/$defs/EmbeddedSchema"},
+    "extensions": {"$ref": "common.schema.json#/$defs/Extensions"}
+  },
+  "required": [
+    "protocol_version",
+    "capability_id",
+    "capability_revision",
+    "provider_id",
+    "policy_version",
+    "schema_digest",
+    "description",
+    "interaction",
+    "parameter_schema",
+    "result_schema",
+    "body_requirements",
+    "semantics",
+    "limits",
+    "cancellation"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "SemanticSpec": {
+      "type": "object",
+      "properties": {
+        "temporal_form": {"enum": ["EVENT", "TRANSIENT", "SUSTAINED", "DELIBERATIVE", "IDLE"]},
+        "composition": {"enum": ["ATOMIC", "PROVIDER_COMPOSITE", "EXPANDABLE"]},
+        "resources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "role": {"$ref": "common.schema.json#/$defs/Id"},
+              "access": {"$ref": "common.schema.json#/$defs/Access"},
+              "required": {"type": "boolean"},
+              "kind": {"$ref": "common.schema.json#/$defs/ResourceKind"}
+            },
+            "required": ["role", "access", "required", "kind"],
+            "additionalProperties": false
+          }
+        },
+        "information": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {"$ref": "common.schema.json#/$defs/InformationKind"},
+              "source_role": {"$ref": "common.schema.json#/$defs/Id"},
+              "required": {"type": "boolean"},
+              "max_age_ms": {"type": "integer", "minimum": 1}
+            },
+            "required": ["kind", "source_role", "required"],
+            "additionalProperties": false
+          }
+        },
+        "contact": {
+          "type": "object",
+          "properties": {
+            "regime": {"enum": ["NONE", "MAKING", "SUSTAINED", "CONSTRAINED", "BREAKING"]},
+            "payload": {"enum": ["NONE", "ACQUIRE", "CARRY", "RELEASE"]}
+          },
+          "required": ["regime", "payload"],
+          "additionalProperties": false
+        },
+        "grounding": {
+          "type": "object",
+          "properties": {
+            "target_params": {
+              "type": "array",
+              "items": {"$ref": "common.schema.json#/$defs/Id"},
+              "uniqueItems": true
+            },
+            "accepted_kinds": {
+              "type": "array",
+              "items": {"enum": ["mask_ref", "bbox", "point_2d", "pose_3d"]},
+              "uniqueItems": true
+            }
+          },
+          "required": ["target_params", "accepted_kinds"],
+          "additionalProperties": false
+        },
+        "preconditions": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/PredicateRef"}},
+        "effects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "predicate": {"$ref": "common.schema.json#/$defs/PredicateRef"},
+              "evidence_spec": {"$ref": "common.schema.json#/$defs/Id"}
+            },
+            "required": ["predicate", "evidence_spec"],
+            "additionalProperties": false
+          },
+          "minItems": 1
+        },
+        "state_left": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "role": {"$ref": "common.schema.json#/$defs/Id"},
+              "disposition": {"enum": ["RELEASED", "KEEP_MAINTAINED", "TRANSFERRED", "RECOVERY_REQUIRED"]},
+              "mode_class": {"$ref": "common.schema.json#/$defs/Id"}
+            },
+            "required": ["role", "disposition"],
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {
+                  "properties": {"disposition": {"const": "KEEP_MAINTAINED"}},
+                  "required": ["disposition"]
+                },
+                "then": {"required": ["mode_class"]}
+              }
+            ]
+          }
+        },
+        "expansion_hints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "goal": {"$ref": "common.schema.json#/$defs/PredicateRef"},
+              "depends_on": {
+                "type": "array",
+                "items": {"$ref": "common.schema.json#/$defs/Id"},
+                "uniqueItems": true
+              },
+              "node_id": {"$ref": "common.schema.json#/$defs/Id"}
+            },
+            "required": ["goal", "depends_on", "node_id"],
+            "additionalProperties": false
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "temporal_form",
+        "composition",
+        "resources",
+        "information",
+        "contact",
+        "grounding",
+        "preconditions",
+        "effects",
+        "state_left"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"composition": {"const": "EXPANDABLE"}}, "required": ["composition"]},
+          "then": {},
+          "else": {"not": {"anyOf": [{"required": ["expansion_hints"]}]}}
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"interaction": {"const": "PREDICTION"}}, "required": ["interaction"]},
+      "then": {"required": ["action_schema"]}
+    }
+  ]
+}

@@ -1,0 +1,116 @@
+{
+  "protocol_version": "1.0.0",
+  "capability_id": "tvla.join_parts",
+  "capability_revision": "3",
+  "provider_id": "policy.local",
+  "policy_version": "design.1",
+  "schema_digest": "sha256:95001915ccb774c7a70022d14b5456f5fb2cb410c73ee564cc57d2d687c2b272",
+  "description": "展开为姿态准备和受约束接合子目标，以配合证据验收。",
+  "interaction": "EXECUTION",
+  "parameter_schema": {
+    "type": "object",
+    "properties": {
+      "part_id": {"type": "string", "minLength": 1},
+      "fixture_id": {"type": "string", "minLength": 1}
+    },
+    "required": ["part_id", "fixture_id"],
+    "additionalProperties": false
+  },
+  "result_schema": {
+    "type": "object",
+    "properties": {"entity_id": {"type": "string", "minLength": 1}},
+    "required": [],
+    "additionalProperties": false
+  },
+  "body_requirements": {
+    "resource_kinds": ["MANIPULATOR", "END_EFFECTOR", "SENSOR"],
+    "required_profiles": ["body.manip"]
+  },
+  "monitoring_requirements": {"needs": []},
+  "semantics": {
+    "temporal_form": "TRANSIENT",
+    "composition": "EXPANDABLE",
+    "resources": [
+      {"role": "arm", "access": "DRIVE", "required": true, "kind": "MANIPULATOR"},
+      {"role": "hand", "access": "DRIVE", "required": true, "kind": "END_EFFECTOR"},
+      {"role": "camera", "access": "OBSERVE", "required": true, "kind": "SENSOR"}
+    ],
+    "information": [
+      {"kind": "POSE", "source_role": "camera", "required": true, "max_age_ms": 250},
+      {"kind": "PROPRIOCEPTION", "source_role": "arm", "required": true, "max_age_ms": 250},
+      {"kind": "FORCE_TACTILE", "source_role": "hand", "required": false, "max_age_ms": 250},
+      {"kind": "TASK_CONTEXT", "source_role": "invocation", "required": true},
+      {"kind": "REFERENCE_STANDARD", "source_role": "reference", "required": true}
+    ],
+    "contact": {"regime": "CONSTRAINED", "payload": "CARRY"},
+    "grounding": {
+      "target_params": ["part_id", "fixture_id"],
+      "accepted_kinds": ["mask_ref", "bbox", "point_2d", "pose_3d"]
+    },
+    "preconditions": [
+      {"id": "generic/mounted_on@1", "args": ["hand", "arm"]},
+      {"id": "generic/identified@1", "args": ["$.part_id"]},
+      {
+        "id": "generic/contact_evidence_available@2",
+        "args": [
+          "hand",
+          {
+            "profile_id": "hand-actuator-axial-force@1",
+            "resource_kind": "END_EFFECTOR",
+            "information_kind": "FORCE_TACTILE",
+            "measurement_method": "DEDICATED_SENSOR",
+            "sensing_location": "ACTUATOR_AXIAL",
+            "contact_localization": false,
+            "quantity": "FORCE",
+            "raw_type": "INTEGER",
+            "raw_range": {"min": 0, "max": 1000},
+            "channel_ids": ["little", "ring", "middle", "index", "thumb_bend", "thumb_rotate"],
+            "channel_axis_roles": {
+              "little": "little",
+              "ring": "ring",
+              "middle": "middle",
+              "index": "index",
+              "thumb_bend": "thumb_flex",
+              "thumb_rotate": "thumb_rotate"
+            },
+            "available": true,
+            "raw_units": "count"
+          },
+          [
+            {
+              "profile_id": "visible-fixture-fit@1",
+              "input_kinds": ["POSE", "PROPRIOCEPTION", "REFERENCE_STANDARD"],
+              "validation_status": "NEEDS_VALIDATION"
+            }
+          ]
+        ]
+      }
+    ],
+    "effects": [
+      {
+        "predicate": {"id": "generic/joined@1", "args": ["$.part_id", "$.fixture_id"]},
+        "evidence_spec": "joined-pair@1"
+      }
+    ],
+    "state_left": [
+      {"role": "arm", "disposition": "RELEASED"},
+      {"role": "hand", "disposition": "RELEASED"},
+      {"role": "camera", "disposition": "RELEASED"}
+    ],
+    "expansion_hints": [
+      {
+        "node_id": "align",
+        "goal": {"id": "generic/aligned@1", "args": ["$.part_id", "$.fixture_id"]},
+        "depends_on": []
+      },
+      {
+        "node_id": "mate",
+        "goal": {"id": "generic/joined@1", "args": ["$.part_id", "$.fixture_id"]},
+        "depends_on": ["align"]
+      }
+    ]
+  },
+  "limits": {"max_runtime_ms": 8000, "start_within_ms": 700, "safety_profiles": ["body.manip"]},
+  "cancellation": {"strategy": "STOP_AND_HOLD", "max_quiesce_ms": 1200, "fallback_profile": "body.protect"},
+  "extensions": {"x-therblig": {"code": "A", "catalog_revision": "0.2.0"}}
+}

@@ -1,0 +1,330 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "body-profile.schema.json",
+  "type": "object",
+  "properties": {
+    "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
+    "body_id": {"$ref": "common.schema.json#/$defs/Id"},
+    "profile_revision": {"$ref": "common.schema.json#/$defs/Id"},
+    "resources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "resource_id": {"$ref": "common.schema.json#/$defs/Id"},
+          "kind": {"$ref": "common.schema.json#/$defs/ResourceKind"},
+          "axes": {
+            "type": "array",
+            "items": {"$ref": "common.schema.json#/$defs/Id"},
+            "uniqueItems": true
+          },
+          "axis_roles": {
+            "type": "object",
+            "patternProperties": {"^[A-Za-z][A-Za-z0-9_.-]*$": {"$ref": "common.schema.json#/$defs/Id"}},
+            "additionalProperties": false
+          },
+          "coupling_domain": {"$ref": "common.schema.json#/$defs/Id"},
+          "parent_resource_id": {"$ref": "common.schema.json#/$defs/Id"}
+        },
+        "required": ["resource_id", "kind", "axes"],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {"properties": {"kind": {"const": "SENSOR"}}},
+            "then": {"properties": {"axes": {"maxItems": 0}}}
+          }
+        ]
+      },
+      "minItems": 1
+    },
+    "compatible_combinations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "combination_id": {"$ref": "common.schema.json#/$defs/Id"},
+          "bindings": {
+            "type": "array",
+            "items": {"$ref": "common.schema.json#/$defs/ResourceBinding"},
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "conditions": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/PredicateRef"}}
+        },
+        "required": ["combination_id", "bindings", "conditions"],
+        "additionalProperties": false
+      }
+    },
+    "sensors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "sensor_id": {"$ref": "common.schema.json#/$defs/Id"},
+          "resource_id": {"$ref": "common.schema.json#/$defs/Id"},
+          "information": {
+            "type": "array",
+            "items": {"$ref": "common.schema.json#/$defs/InformationKind"},
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "available": {"type": "boolean"},
+          "frame_id": {"$ref": "common.schema.json#/$defs/FrameRef"},
+          "calibration_rev": {"$ref": "common.schema.json#/$defs/Id"},
+          "measurement_method": {
+            "enum": ["DEDICATED_SENSOR", "ACTUATOR_CURRENT_PROXY", "MODEL_ESTIMATE", "UNSPECIFIED"]
+          },
+          "sensing_location": {"enum": ["CONTACT_SURFACE", "ACTUATOR_AXIAL", "JOINT_TORQUE", "UNSPECIFIED"]},
+          "contact_localization": {"type": "boolean"},
+          "channels": {
+            "type": "array", "items": {"$ref": "#/$defs/SensorChannel"}, "minItems": 1, "uniqueItems": true
+          },
+          "latency": {"$ref": "#/$defs/SensorLatency"},
+          "rate": {"$ref": "#/$defs/SensorRate"},
+          "calibration": {
+            "type": "object",
+            "properties": {
+              "required": {"type": "boolean"},
+              "preconditions": {
+                "type": "array", "items": {"$ref": "common.schema.json#/$defs/Id"}, "uniqueItems": true
+              },
+              "procedure_ref": {"$ref": "common.schema.json#/$defs/Id"}
+            },
+            "required": ["required", "preconditions"],
+            "additionalProperties": false
+          },
+          "caveats": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {"$ref": "common.schema.json#/$defs/Id"},
+                "detail": {"type": "string", "minLength": 1},
+                "source": {"$ref": "#/$defs/SourceURI"}
+              },
+              "required": ["code", "detail"],
+              "additionalProperties": false
+            }
+          },
+          "spec_source": {"$ref": "#/$defs/SpecSource"},
+          "validation_status": {"enum": ["DATASHEET_DECLARED", "NEEDS_VALIDATION", "VALIDATED"]}
+        },
+        "required": ["sensor_id", "resource_id", "information", "available"],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": ["sensing_location"],
+              "properties": {"sensing_location": {"enum": ["ACTUATOR_AXIAL", "JOINT_TORQUE"]}}
+            },
+            "then": {"properties": {"channels": {"items": {"required": ["axis_id"]}}}}
+          }
+        ]
+      }
+    },
+    "s0_profiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "profile_id": {"$ref": "common.schema.json#/$defs/Id"},
+          "mode_class": {"$ref": "common.schema.json#/$defs/Id"},
+          "allowed_verbs": {
+            "type": "array",
+            "items": {"enum": ["HOLD", "SLOW", "STOP", "SWITCH_PROFILE"]},
+            "uniqueItems": true
+          },
+          "scope_kinds": {
+            "type": "array",
+            "items": {"$ref": "common.schema.json#/$defs/ResourceKind"},
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "params_schema": {"$ref": "common.schema.json#/$defs/EmbeddedSchema"}
+        },
+        "required": ["profile_id", "mode_class", "allowed_verbs", "scope_kinds", "params_schema"],
+        "additionalProperties": false
+      }
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "max_mode_duration_ms": {"type": "integer", "minimum": 1},
+        "max_apply_within_ms": {"type": "integer", "minimum": 1},
+        "constraints": {"$ref": "common.schema.json#/$defs/DataMap"}
+      },
+      "required": ["max_mode_duration_ms", "max_apply_within_ms", "constraints"],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "protocol_version",
+    "body_id",
+    "profile_revision",
+    "resources",
+    "compatible_combinations",
+    "sensors",
+    "s0_profiles",
+    "limits"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "SourceURI": {
+      "type": "string", "format": "uri", "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:[^\\s]+$"
+    },
+    "SensorChannel": {
+      "type": "object",
+      "properties": {
+        "channel_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "measured_resource_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "axis_id": {
+          "$ref": "common.schema.json#/$defs/Id",
+          "description": "Axis on measured_resource_id, defaulting to the sensor's resource. Omit for an axis-free sensing element."
+        },
+        "quantity": {"$ref": "common.schema.json#/$defs/Id"},
+        "units": {"type": "string", "minLength": 1},
+        "raw_type": {"enum": ["INTEGER", "NUMBER"]},
+        "range": {
+          "type": "object",
+          "properties": {"min": {"type": "number"}, "max": {"type": "number"}},
+          "required": ["min", "max"],
+          "additionalProperties": false
+        },
+        "resolution": {"$ref": "#/$defs/ScalarResolution"},
+        "calibration_model": {"$ref": "#/$defs/ChannelCalibration"}
+      },
+      "required": ["channel_id", "quantity", "units", "range"],
+      "additionalProperties": false,
+      "if": {"required": ["raw_type"], "properties": {"raw_type": {"const": "INTEGER"}}},
+      "then": {"properties": {"range": {"properties": {"min": {"type": "integer"}, "max": {"type": "integer"}}}}}
+    },
+    "ScalarResolution": {
+      "type": "object",
+      "properties": {
+        "value": {"type": "number", "exclusiveMinimum": 0},
+        "units": {"type": "string", "minLength": 1}
+      },
+      "required": ["value", "units"],
+      "additionalProperties": false
+    },
+    "ChannelCalibration": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {"status": {"const": "UNCALIBRATED"}},
+          "required": ["status"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "LINEAR"},
+            "a": {"type": "number", "not": {"const": 0}},
+            "b": {"type": "number"},
+            "output_units": {"type": "string", "minLength": 1},
+            "revision": {"$ref": "common.schema.json#/$defs/Id"},
+            "status": {"enum": ["THIRD_PARTY_MEASURED", "VENDOR_DECLARED", "SITE_MEASURED"]},
+            "validation_record_ref": {"$ref": "common.schema.json#/$defs/Id"},
+            "source": {"$ref": "#/$defs/SourceURI"},
+            "fit": {
+              "type": "object",
+              "properties": {
+                "r2_min": {"type": "number", "minimum": 0, "exclusiveMaximum": 1},
+                "r2": {"type": "number", "maximum": 1},
+                "instrument": {"type": "string", "minLength": 1}
+              },
+              "minProperties": 1,
+              "additionalProperties": false
+            }
+          },
+          "required": ["kind", "a", "b", "output_units", "revision", "status", "source"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "SensorRate": {
+      "type": "object",
+      "properties": {
+        "status": {"enum": ["DECLARED", "MEASURED", "UNSPECIFIED"]},
+        "hz": {"type": "number", "exclusiveMinimum": 0},
+        "reference_observations": {
+          "type": "array", "items": {"$ref": "#/$defs/TimingObservation"}, "minItems": 1, "uniqueItems": true
+        }
+      },
+      "required": ["status"],
+      "additionalProperties": false,
+      "if": {"properties": {"status": {"const": "UNSPECIFIED"}}},
+      "then": {"not": {"required": ["hz"]}},
+      "else": {"required": ["hz"]}
+    },
+    "SensorLatency": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {"status": {"const": "UNSPECIFIED"}},
+          "required": ["status"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {"const": "MEASURED"},
+            "value_ms": {"type": "number", "minimum": 0},
+            "from_endpoint": {"$ref": "common.schema.json#/$defs/Id"},
+            "to_endpoint": {"$ref": "common.schema.json#/$defs/Id"},
+            "clock_domains": {
+              "type": "array",
+              "items": {"$ref": "common.schema.json#/$defs/Id"},
+              "uniqueItems": true,
+              "minItems": 1
+            },
+            "statistic": {"$ref": "common.schema.json#/$defs/Id"},
+            "conditions": {"$ref": "common.schema.json#/$defs/Id"},
+            "source": {"$ref": "common.schema.json#/$defs/Id"}
+          },
+          "required": [
+            "status",
+            "value_ms",
+            "from_endpoint",
+            "to_endpoint",
+            "clock_domains",
+            "statistic",
+            "conditions",
+            "source"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "TimingObservation": {
+      "type": "object",
+      "properties": {
+        "kind": {"enum": ["LOOP_RATE", "COMMAND_TO_FIRST_READING"]},
+        "value": {"type": "number", "exclusiveMinimum": 0},
+        "units": {"enum": ["Hz", "ms"]},
+        "approximate": {"type": "boolean"},
+        "context": {"type": "string", "minLength": 1},
+        "source": {"$ref": "#/$defs/SourceURI"},
+        "status": {"enum": ["THIRD_PARTY_MEASURED", "SITE_MEASURED"]}
+      },
+      "required": ["kind", "value", "units", "context", "source", "status"],
+      "additionalProperties": false,
+      "if": {"properties": {"kind": {"const": "LOOP_RATE"}}},
+      "then": {"properties": {"units": {"const": "Hz"}}},
+      "else": {"properties": {"units": {"const": "ms"}}}
+    },
+    "SpecSource": {
+      "type": "object",
+      "properties": {
+        "document": {"type": "string", "minLength": 1},
+        "version": {"$ref": "common.schema.json#/$defs/Id"},
+        "section": {"type": "string", "minLength": 1},
+        "retrieved_at": {"type": "string", "format": "date"},
+        "accessed": {"type": "boolean"},
+        "access_note": {"type": "string", "minLength": 1}
+      },
+      "required": ["document", "version", "section", "retrieved_at", "accessed"],
+      "additionalProperties": false
+    }
+  }
+}

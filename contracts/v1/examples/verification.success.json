@@ -1,0 +1,19 @@
+{
+  "protocol_version": "1.0.0",
+  "verification_id": "verify.blue.ok",
+  "subject_ref": {"kind": "TASK_REVISION", "id": "task.cups"},
+  "task_id": "task.cups",
+  "goal_revision": 2,
+  "verifier_ref": {"id": "verify.effects", "version": "1"},
+  "evaluated_at": {"t": 7000000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "checks": {"accepted": "TRUE", "terminated": "TRUE", "effect_holds": "TRUE", "intent_satisfied": "TRUE"},
+  "predicates": [
+    {
+      "predicate": {"id": "generic/supported_at@1", "args": ["cup.blue", "shelf"]},
+      "value": "TRUE",
+      "evidence_refs": ["obs.blue.shelf", "obs.contact.clear"]
+    }
+  ],
+  "verdict": "SUCCESS",
+  "supersedes": "verify.blue.occluded"
+}

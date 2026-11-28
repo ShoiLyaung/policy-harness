@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "health.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol_version",
+    "status",
+    "supported_versions",
+    "profiles"
+  ],
+  "properties": {
+    "protocol_version": {
+      "$ref": "common.schema.json#/$defs/ProtocolVersion"
+    },
+    "status": {
+      "type": "string"
+    },
+    "supported_versions": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/ProtocolVersion"
+      }
+    },
+    "profiles": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/Id"
+      }
+    }
+  }
+}

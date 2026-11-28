@@ -1,0 +1,234 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "execution.schema.json",
+  "type": "object",
+  "properties": {
+    "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
+    "execution_id": {"$ref": "common.schema.json#/$defs/Id"},
+    "invocation_id": {"$ref": "common.schema.json#/$defs/Id"},
+    "body_ref": {"$ref": "common.schema.json#/$defs/BodyRef"},
+    "core_evidence": {"$ref": "common.schema.json#/$defs/CoreEvidence"},
+    "state": {"enum": ["ADMITTED", "RUNNING", "STOPPING", "SUCCEEDED", "FAILED", "CANCELED"]},
+    "revision": {"type": "integer", "minimum": 0},
+    "admitted_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+    "started_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+    "updated_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+    "terminal_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+    "progress": {
+      "type": "object",
+      "properties": {
+        "phase": {"$ref": "common.schema.json#/$defs/Id"},
+        "fraction": {"type": "number", "minimum": 0, "maximum": 1},
+        "observed_at": {"$ref": "common.schema.json#/$defs/Timestamp"}
+      },
+      "required": ["phase", "observed_at"],
+      "additionalProperties": false
+    },
+    "leases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "resource_id": {"$ref": "common.schema.json#/$defs/Id"},
+          "role": {"$ref": "common.schema.json#/$defs/Id"},
+          "access": {"$ref": "common.schema.json#/$defs/Access"},
+          "execution_id": {"$ref": "common.schema.json#/$defs/Id"},
+          "controller_epoch": {"type": "integer", "minimum": 0},
+          "generation": {"type": "integer", "minimum": 1},
+          "expires_at": {"$ref": "common.schema.json#/$defs/Timestamp"}
+        },
+        "required": [
+          "resource_id",
+          "role",
+          "access",
+          "execution_id",
+          "controller_epoch",
+          "generation",
+          "expires_at"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "cancel": {
+      "type": "object",
+      "properties": {
+        "state": {"enum": ["NONE", "REQUESTED", "ACCEPTED", "COMPLETED", "TOO_LATE"]},
+        "requested_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+        "accepted_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+        "completed_at": {"$ref": "common.schema.json#/$defs/Timestamp"}
+      },
+      "required": ["state"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"state": {"const": "NONE"}}, "required": ["state"]},
+          "then": {
+            "not": {
+              "anyOf": [
+                {"required": ["requested_at"]},
+                {"required": ["accepted_at"]},
+                {"required": ["completed_at"]}
+              ]
+            }
+          }
+        },
+        {
+          "if": {"properties": {"state": {"const": "REQUESTED"}}, "required": ["state"]},
+          "then": {
+            "required": ["requested_at"],
+            "not": {"anyOf": [{"required": ["accepted_at"]}, {"required": ["completed_at"]}]}
+          }
+        },
+        {
+          "if": {"properties": {"state": {"const": "ACCEPTED"}}, "required": ["state"]},
+          "then": {
+            "required": ["requested_at", "accepted_at"],
+            "not": {"anyOf": [{"required": ["completed_at"]}]}
+          }
+        },
+        {
+          "if": {"properties": {"state": {"const": "COMPLETED"}}, "required": ["state"]},
+          "then": {"required": ["requested_at", "accepted_at", "completed_at"]}
+        },
+        {
+          "if": {"properties": {"state": {"const": "TOO_LATE"}}, "required": ["state"]},
+          "then": {
+            "required": ["requested_at"],
+            "not": {"anyOf": [{"required": ["accepted_at"]}, {"required": ["completed_at"]}]}
+          }
+        }
+      ]
+    },
+    "result": {"$ref": "result.schema.json"}
+  },
+  "required": [
+    "protocol_version",
+    "execution_id",
+    "invocation_id",
+    "body_ref",
+    "core_evidence",
+    "state",
+    "revision",
+    "admitted_at",
+    "updated_at",
+    "leases",
+    "cancel"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {"state": {"enum": ["CANCELED", "FAILED", "SUCCEEDED"]}},
+        "required": ["state"]
+      },
+      "then": {
+        "required": ["terminal_at", "result"],
+        "properties": {"leases": {"maxItems": 0}},
+        "if": {
+          "properties": {
+            "result": {"properties": {"evidence": {"properties": {
+              "controller_summary": {"properties": {"activated": {"const": true}}}
+            }}}}
+          }
+        },
+        "then": {"required": ["started_at"]},
+        "else": {"not": {"required": ["started_at"]}}
+      },
+      "else": {"not": {"anyOf": [{"required": ["result"]}, {"required": ["terminal_at"]}]}}
+    },
+    {
+      "if": {"properties": {"state": {"const": "SUCCEEDED"}}, "required": ["state"]},
+      "then": {"properties": {"result": {"properties": {"terminal_state": {"const": "SUCCEEDED"}}}}}
+    },
+    {
+      "if": {"properties": {"state": {"const": "FAILED"}}, "required": ["state"]},
+      "then": {"properties": {"result": {"properties": {"terminal_state": {"const": "FAILED"}}}}}
+    },
+    {
+      "if": {"properties": {"state": {"const": "CANCELED"}}, "required": ["state"]},
+      "then": {"properties": {"result": {"properties": {"terminal_state": {"const": "CANCELED"}}}}}
+    },
+    {
+      "if": {
+        "properties": {"state": {"enum": ["RUNNING", "STOPPING", "SUCCEEDED", "CANCELED"]}},
+        "required": ["state"]
+      },
+      "then": {"required": ["started_at"]}
+    },
+    {
+      "if": {"properties": {"state": {"const": "ADMITTED"}}, "required": ["state"]},
+      "then": {"not": {"anyOf": [{"required": ["started_at"]}]}}
+    },
+    {
+      "if": {"properties": {"state": {"const": "CANCELED"}}, "required": ["state"]},
+      "then": {"properties": {"cancel": {"properties": {"state": {"const": "COMPLETED"}}}}}
+    },
+    {
+      "if": {"properties": {"cancel": {"properties": {"state": {"const": "COMPLETED"}}}}},
+      "then": {
+        "properties": {
+          "state": {"enum": ["CANCELED", "FAILED"]},
+          "result": {
+            "properties": {
+              "evidence": {
+                "properties": {"controller_summary": {"properties": {"stable": {"const": true}}}}
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"cancel": {"properties": {"state": {"const": "TOO_LATE"}}}}},
+      "then": {"properties": {"state": {"enum": ["SUCCEEDED", "FAILED"]}}}
+    },
+    {
+      "if": {"properties": {"cancel": {"properties": {"state": {"const": "ACCEPTED"}}}}},
+      "then": {"properties": {"state": {"enum": ["ADMITTED", "STOPPING", "FAILED"]}}}
+    },
+    {
+      "if": {"properties": {"cancel": {"properties": {"state": {"const": "REQUESTED"}}}}},
+      "then": {"properties": {"state": {"enum": ["ADMITTED", "RUNNING", "STOPPING"]}}}
+    },
+    {
+      "if": {
+        "properties": {
+          "state": {"const": "FAILED"},
+          "cancel": {"properties": {"state": {"const": "ACCEPTED"}}}
+        },
+        "required": ["state", "cancel"]
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "properties": {
+              "evidence": {
+                "properties": {
+                  "controller_summary": {
+                    "properties": {
+                      "stable": {"const": false},
+                      "resources": {"items": {"required": ["settled"]}}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "CancelRequest": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
+        "execution_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "idempotency_key": {"$ref": "common.schema.json#/$defs/Id"},
+        "reason_code": {"$ref": "common.schema.json#/$defs/ReasonCode"}
+      },
+      "required": ["protocol_version", "execution_id", "idempotency_key"],
+      "additionalProperties": false
+    }
+  }
+}

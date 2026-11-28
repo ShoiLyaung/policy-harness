@@ -1,0 +1,67 @@
+{
+  "protocol_version": "1.0.0",
+  "invocation_id": "inv.r1.01",
+  "idempotency_key": "create.r1.01",
+  "task_id": "task.cups",
+  "goal_revision": 1,
+  "plan_node_id": "node.acquire",
+  "attempt": 1,
+  "capability_ref": {
+    "provider_id": "policy.local",
+    "capability_id": "tvla.acquire_object",
+    "capability_revision": "3",
+    "schema_digest": "sha256:aea74cb19ef2c43cfb8a92bf021f2bab95ab2a20a8bebe6d80f4050ae3005b17"
+  },
+  "body_ref": {"body_id": "g1-inspire", "profile_revision": "3"},
+  "params": {"target_id": "cup.red"},
+  "bindings": [
+    {"resource_id": "RA", "role": "arm", "access": "DRIVE"},
+    {"resource_id": "RH", "role": "hand", "access": "DRIVE"},
+    {"resource_id": "E", "role": "camera", "access": "OBSERVE"}
+  ],
+  "targets": [
+    {
+      "entity_id": "cup.red",
+      "scene_id": "scene.01",
+      "grounding": {
+        "bbox": {"value": [180, 92, 45, 70], "frame_id": "camera.optical", "units": "px"},
+        "pose_3d": {
+          "xyz": [0.18, 0.12, 0.06],
+          "frame_id": "table",
+          "units": "m",
+          "quaternion_xyzw": [0, 0, 0, 1]
+        }
+      },
+      "observed_at": {"t": 1000000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+      "source": {"id": "head.camera", "boot_id": "camera.01"},
+      "attributes": {"class": "cup", "color": "red"}
+    }
+  ],
+  "forbidden_targets": [
+    {
+      "entity_id": "cup.blue",
+      "scene_id": "scene.01",
+      "grounding": {
+        "bbox": {"value": [290, 92, 45, 70], "frame_id": "camera.optical", "units": "px"},
+        "pose_3d": {
+          "xyz": [0.29, 0.12, 0.06],
+          "frame_id": "table",
+          "units": "m",
+          "quaternion_xyzw": [0, 0, 0, 1]
+        }
+      },
+      "observed_at": {"t": 1000000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+      "source": {"id": "head.camera", "boot_id": "camera.01"},
+      "attributes": {"class": "cup", "color": "blue"}
+    }
+  ],
+  "observation_refs": ["obs.scene.01"],
+  "timeout": {"start_within_ms": 600, "max_runtime_ms": 5000},
+  "safety": {
+    "profile_id": "hand.acquire_slow",
+    "expected_protection_epoch": 3,
+    "constraints": {"envelope_id": "sim.fixture.v1"}
+  },
+  "issued_at": {"t": 1010000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "start_deadline": {"t": 1610000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1}
+}
