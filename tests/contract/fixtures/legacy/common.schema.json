@@ -1,0 +1,390 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "common.schema.json",
+  "$defs": {
+    "Id": {"type": "string", "minLength": 1, "pattern": "^[^\\s]+$"},
+    "ProtocolVersion": {"type": "string", "pattern": "^1\\.[0-9]+\\.[0-9]+$"},
+    "DurationMs": {"type": "integer", "minimum": 1},
+    "Timestamp": {
+      "type": "object",
+      "properties": {
+        "t": {"type": "integer", "minimum": 0},
+        "clock_domain": {"$ref": "#/$defs/Id"},
+        "uncertainty_ms": {"type": "integer", "minimum": 0}
+      },
+      "required": ["t", "clock_domain"],
+      "additionalProperties": false
+    },
+    "FrameRef": {"type": "string", "minLength": 1, "pattern": "^[^\\s]+$"},
+    "Quantity": {
+      "type": "object",
+      "properties": {
+        "value": {"type": "number"},
+        "units": {"type": "string", "minLength": 1},
+        "frame_id": {"$ref": "#/$defs/FrameRef"}
+      },
+      "required": ["value", "units", "frame_id"],
+      "additionalProperties": false
+    },
+    "Point2D": {
+      "type": "object",
+      "properties": {
+        "value": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+        "frame_id": {"$ref": "#/$defs/FrameRef"},
+        "units": {"enum": ["px", "normalized"]}
+      },
+      "required": ["value", "frame_id", "units"],
+      "additionalProperties": false
+    },
+    "Box2D": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "array",
+          "items": {"type": "number"},
+          "minItems": 4,
+          "maxItems": 4,
+          "prefixItems": [
+            {"type": "number"},
+            {"type": "number"},
+            {"type": "number", "exclusiveMinimum": 0},
+            {"type": "number", "exclusiveMinimum": 0}
+          ]
+        },
+        "frame_id": {"$ref": "#/$defs/FrameRef"},
+        "units": {"enum": ["px", "normalized"]}
+      },
+      "required": ["value", "frame_id", "units"],
+      "additionalProperties": false
+    },
+    "Pose3D": {
+      "type": "object",
+      "properties": {
+        "xyz": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+        "frame_id": {"$ref": "#/$defs/FrameRef"},
+        "units": {"enum": ["m", "cm", "mm"]},
+        "quaternion_xyzw": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}
+      },
+      "required": ["xyz", "frame_id", "units", "quaternion_xyzw"],
+      "additionalProperties": false
+    },
+    "MaskRef": {
+      "type": "object",
+      "properties": {
+        "payload_ref": {"type": "string", "minLength": 1, "pattern": "^[^\\s]+$"},
+        "frame_id": {"$ref": "#/$defs/FrameRef"},
+        "units": {"const": "px"}
+      },
+      "required": ["payload_ref", "frame_id", "units"],
+      "additionalProperties": false
+    },
+    "Source": {
+      "type": "object",
+      "properties": {
+        "id": {"type": "string", "minLength": 1, "pattern": "^[^\\s]+$"},
+        "boot_id": {"type": "string", "minLength": 1, "pattern": "^[^\\s]+$"}
+      },
+      "required": ["id", "boot_id"],
+      "additionalProperties": false
+    },
+    "BodyRef": {
+      "type": "object",
+      "properties": {
+        "body_id": {"type": "string", "minLength": 1, "pattern": "^[^\\s]+$"},
+        "profile_revision": {"type": "string", "minLength": 1, "pattern": "^[^\\s]+$"}
+      },
+      "required": ["body_id", "profile_revision"],
+      "additionalProperties": false
+    },
+    "Digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "ReasonCode": {"type": "string", "pattern": "^[a-z][a-z0-9_.-]*/[a-z][a-z0-9_.-]*$"},
+    "PredicateRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.-]*/[A-Za-z][A-Za-z0-9_.-]*@[A-Za-z0-9_.-]+$"
+        },
+        "args": {"type": "array", "items": {"$ref": "#/$defs/DataValue"}}
+      },
+      "required": ["id", "args"],
+      "additionalProperties": false
+    },
+    "DataValue": {
+      "anyOf": [
+        {"type": ["string", "number", "boolean", "null"]},
+        {"$ref": "#/$defs/Quantity"},
+        {"$ref": "#/$defs/Pose3D"},
+        {"$ref": "#/$defs/Point2D"},
+        {"$ref": "#/$defs/Box2D"},
+        {"$ref": "#/$defs/MaskRef"},
+        {"type": "array", "items": {"type": "string"}},
+        {
+          "allOf": [
+            {"$ref": "#/$defs/DataMap"},
+            {
+              "propertyNames": {
+                "not": {
+                  "enum": ["value", "frame_id", "units", "xyz", "quaternion_xyzw", "payload_ref"]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "array",
+          "items": {"allOf": [{"$ref": "#/$defs/DataValue"}, {"not": {"type": ["number", "array"]}}]}
+        }
+      ]
+    },
+    "DataMap": {
+      "type": "object",
+      "patternProperties": {"^[A-Za-z][A-Za-z0-9_.-]*$": {"$ref": "#/$defs/DataValue"}},
+      "additionalProperties": false
+    },
+    "Observation": {
+      "type": "object",
+      "properties": {
+        "observation_id": {"type": "string", "minLength": 1, "pattern": "^[^\\s]+$"},
+        "captured_at": {"$ref": "#/$defs/Timestamp"},
+        "source": {"$ref": "#/$defs/Source"},
+        "frame_id": {"$ref": "#/$defs/FrameRef"},
+        "units": {"type": "string", "minLength": 1},
+        "calibration_rev": {"type": "string", "minLength": 1, "pattern": "^[^\\s]+$"},
+        "payload_ref": {"type": "string", "minLength": 1, "pattern": "^[^\\s]+$"}
+      },
+      "required": [
+        "observation_id",
+        "captured_at",
+        "source",
+        "frame_id",
+        "units",
+        "calibration_rev",
+        "payload_ref"
+      ],
+      "additionalProperties": false
+    },
+    "EntityRef": {
+      "type": "object",
+      "properties": {
+        "entity_id": {"type": "string", "minLength": 1, "pattern": "^[^\\s]+$"},
+        "scene_id": {"type": "string", "minLength": 1, "pattern": "^[^\\s]+$"},
+        "grounding": {
+          "type": "object",
+          "properties": {
+            "mask_ref": {"$ref": "#/$defs/MaskRef"},
+            "bbox": {"$ref": "#/$defs/Box2D"},
+            "point_2d": {"$ref": "#/$defs/Point2D"},
+            "pose_3d": {"$ref": "#/$defs/Pose3D"}
+          },
+          "required": [],
+          "additionalProperties": false,
+          "minProperties": 1
+        },
+        "observed_at": {"$ref": "#/$defs/Timestamp"},
+        "source": {"$ref": "#/$defs/Source"},
+        "attributes": {"$ref": "#/$defs/DataMap"}
+      },
+      "required": ["entity_id", "scene_id", "grounding", "observed_at", "source", "attributes"],
+      "additionalProperties": false
+    },
+    "ResourceKind": {"enum": ["MANIPULATOR", "END_EFFECTOR", "TORSO", "SUPPORT", "SENSOR"]},
+    "Access": {"enum": ["OBSERVE", "DRIVE", "DEPEND", "TAKEOVER", "MAINTAINED"]},
+    "InformationKind": {
+      "enum": [
+        "VISUAL_SEMANTIC",
+        "POSE",
+        "FORCE_TACTILE",
+        "PROPRIOCEPTION",
+        "TASK_CONTEXT",
+        "REFERENCE_STANDARD"
+      ]
+    },
+    "ResourceBinding": {
+      "type": "object",
+      "properties": {
+        "resource_id": {"type": "string", "minLength": 1, "pattern": "^[^\\s]+$"},
+        "role": {"type": "string", "minLength": 1, "pattern": "^[^\\s]+$"},
+        "access": {"$ref": "#/$defs/Access"}
+      },
+      "required": ["resource_id", "role", "access"],
+      "additionalProperties": false
+    },
+    "Truth": {"enum": ["TRUE", "FALSE", "UNKNOWN"]},
+    "EmbeddedSchema": {
+      "$ref": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "$ref": {"type": "string", "pattern": "^(?:#[^\\s]*|urn:sha256:[0-9a-f]{64}(?:#[^\\s]*)?)$"},
+        "$dynamicRef": {"type": "string", "pattern": "^(?:#[^\\s]*|urn:sha256:[0-9a-f]{64}(?:#[^\\s]*)?)$"},
+        "$defs": {"type": "object", "additionalProperties": {"$ref": "#/$defs/EmbeddedSchema"}},
+        "definitions": {"type": "object", "additionalProperties": {"$ref": "#/$defs/EmbeddedSchema"}},
+        "properties": {"type": "object", "additionalProperties": {"$ref": "#/$defs/EmbeddedSchema"}},
+        "patternProperties": {"type": "object", "additionalProperties": {"$ref": "#/$defs/EmbeddedSchema"}},
+        "dependentSchemas": {"type": "object", "additionalProperties": {"$ref": "#/$defs/EmbeddedSchema"}},
+        "allOf": {"type": "array", "items": {"$ref": "#/$defs/EmbeddedSchema"}},
+        "anyOf": {"type": "array", "items": {"$ref": "#/$defs/EmbeddedSchema"}},
+        "oneOf": {"type": "array", "items": {"$ref": "#/$defs/EmbeddedSchema"}},
+        "prefixItems": {"type": "array", "items": {"$ref": "#/$defs/EmbeddedSchema"}},
+        "additionalProperties": {"$ref": "#/$defs/EmbeddedSchema"},
+        "propertyNames": {"$ref": "#/$defs/EmbeddedSchema"},
+        "unevaluatedProperties": {"$ref": "#/$defs/EmbeddedSchema"},
+        "items": {"$ref": "#/$defs/EmbeddedSchema"},
+        "contains": {"$ref": "#/$defs/EmbeddedSchema"},
+        "unevaluatedItems": {"$ref": "#/$defs/EmbeddedSchema"},
+        "not": {"$ref": "#/$defs/EmbeddedSchema"},
+        "if": {"$ref": "#/$defs/EmbeddedSchema"},
+        "then": {"$ref": "#/$defs/EmbeddedSchema"},
+        "else": {"$ref": "#/$defs/EmbeddedSchema"},
+        "contentSchema": {"$ref": "#/$defs/EmbeddedSchema"},
+        "$schema": {"const": "https://json-schema.org/draft/2020-12/schema"}
+      }
+    },
+    "Extensions": {
+      "type": "object",
+      "patternProperties": {"^x-[a-z0-9][a-z0-9_.-]*$": {}},
+      "additionalProperties": false
+    },
+    "Scope": {
+      "type": "object",
+      "properties": {
+        "body_id": {"type": "string", "minLength": 1, "pattern": "^[^\\s]+$"},
+        "resource_ids": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1, "pattern": "^[^\\s]+$"},
+          "uniqueItems": true
+        },
+        "task_id": {"type": "string", "minLength": 1, "pattern": "^[^\\s]+$"},
+        "execution_ids": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1, "pattern": "^[^\\s]+$"},
+          "uniqueItems": true
+        }
+      },
+      "required": ["body_id", "resource_ids"],
+      "additionalProperties": false
+    },
+    "Producer": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "boot_id": {"$ref": "#/$defs/Id"},
+        "sequence": {"type": "integer", "minimum": 0}
+      },
+      "required": ["id", "boot_id", "sequence"],
+      "additionalProperties": false
+    },
+    "ProviderPayload": {
+      "type": "object",
+      "description": "Validate against the registered schema of the pinned capability revision."
+    },
+    "RecoveryClearance": {
+      "type": "object",
+      "properties": {
+        "record_ref": {"$ref": "#/$defs/Id"},
+        "fault_record_ref": {"$ref": "#/$defs/Id"},
+        "execution_id": {"$ref": "#/$defs/Id"},
+        "cleared_resource_ids": {
+          "type": "array", "items": {"$ref": "#/$defs/Id"}, "minItems": 1, "uniqueItems": true
+        },
+        "controller_epoch": {"type": "integer", "minimum": 0},
+        "protection_epoch": {"type": "integer", "minimum": 0},
+        "cleared_at": {"$ref": "#/$defs/Timestamp"},
+        "attestation": {"$ref": "#/$defs/Id"}
+      },
+      "required": [
+        "record_ref", "fault_record_ref", "execution_id", "cleared_resource_ids",
+        "controller_epoch", "protection_epoch", "cleared_at", "attestation"
+      ],
+      "additionalProperties": false
+    },
+    "CoreEvidence": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "availability": {"const": "AVAILABLE"},
+            "body_ref": {"$ref": "common.schema.json#/$defs/BodyRef"},
+            "source": {"$ref": "common.schema.json#/$defs/Source"},
+            "captured_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+            "controller_epoch": {"type": "integer", "minimum": 0},
+            "protection_epoch": {"type": "integer", "minimum": 0},
+            "boot_fenced": {"type": "boolean"},
+            "measured_state_ref": {"$ref": "common.schema.json#/$defs/Id"},
+            "recovery_clearances": {
+              "type": "array", "items": {"$ref": "#/$defs/RecoveryClearance"}, "uniqueItems": true
+            },
+            "resources": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "resource_id": {"$ref": "common.schema.json#/$defs/Id"},
+                  "owner": {"$ref": "common.schema.json#/$defs/Id"},
+                  "mode_class": {"$ref": "common.schema.json#/$defs/Id"},
+                  "stable": {"$ref": "common.schema.json#/$defs/Truth"},
+                  "active_claims": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "execution_id": {"$ref": "common.schema.json#/$defs/Id"},
+                        "access": {"$ref": "common.schema.json#/$defs/Access"},
+                        "generation": {"type": "integer", "minimum": 1}
+                      },
+                      "required": ["execution_id", "access", "generation"],
+                      "additionalProperties": false
+                    },
+                    "uniqueItems": true
+                  },
+                  "dependent_execution_ids": {
+                    "type": "array",
+                    "items": {"$ref": "common.schema.json#/$defs/Id"},
+                    "uniqueItems": true
+                  },
+                  "protection_ids": {
+                    "type": "array",
+                    "items": {"$ref": "common.schema.json#/$defs/Id"},
+                    "uniqueItems": true
+                  }
+                },
+                "required": [
+                  "resource_id",
+                  "owner",
+                  "mode_class",
+                  "stable",
+                  "active_claims",
+                  "dependent_execution_ids",
+                  "protection_ids"
+                ],
+                "additionalProperties": false
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "availability",
+            "body_ref",
+            "source",
+            "captured_at",
+            "controller_epoch",
+            "protection_epoch",
+            "boot_fenced",
+            "measured_state_ref",
+            "resources"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "availability": {"const": "UNAVAILABLE"},
+            "reason_code": {"$ref": "common.schema.json#/$defs/ReasonCode"},
+            "checked_at": {"$ref": "common.schema.json#/$defs/Timestamp"}
+          },
+          "required": ["availability", "reason_code", "checked_at"],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}
