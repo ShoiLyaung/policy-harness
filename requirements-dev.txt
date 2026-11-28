@@ -1,0 +1,9 @@
+# Node.js (node) is required by tests/contract/digest.cjs for RFC 8785.
+pytest
+jsonschema[format]>=4.18
+jsonschema-specifications
+referencing
+PyYAML
+cryptography
+# Later releases recurse indefinitely through the valid recursive DataValue schema.
+openapi-spec-validator==0.7.1
