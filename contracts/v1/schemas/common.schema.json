@@ -142,9 +142,147 @@
       "patternProperties": {"^[A-Za-z][A-Za-z0-9_.-]*$": {"$ref": "#/$defs/DataValue"}},
       "additionalProperties": false
     },
-    "Observation": {
+    "PhaseContext": {
       "type": "object",
       "properties": {
+        "brief_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "clause_ids": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/Id"}, "uniqueItems": true},
+        "task_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "goal_revision": {"type": "integer", "minimum": 0},
+        "plan_node_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "attempt": {"type": "integer", "minimum": 1},
+        "invocation_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "execution_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "evaluated_protection_epoch": {"type": "integer", "minimum": 0}
+      },
+      "required": [
+        "brief_id",
+        "clause_ids",
+        "task_id",
+        "goal_revision",
+        "plan_node_id",
+        "attempt",
+        "evaluated_protection_epoch"
+      ],
+      "additionalProperties": false
+    },
+    "DetectionContext": {
+      "type": "object",
+      "properties": {
+        "layer": {"enum": ["RULE", "SEMANTIC", "RULE_WITH_SEMANTIC_EVIDENCE"]},
+        "rule_ref": {"$ref": "common.schema.json#/$defs/Id"},
+        "finding_refs": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/Id"}, "uniqueItems": true},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "intent_status": {"enum": ["KNOWN", "PARTIAL", "UNKNOWN"]},
+        "unknown_reason": {"$ref": "common.schema.json#/$defs/Id"},
+        "phase_contexts": {
+          "type": "array",
+          "items": {"$ref": "common.schema.json#/$defs/PhaseContext"},
+          "uniqueItems": true
+        },
+        "clause_failures": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "brief_id": {"$ref": "common.schema.json#/$defs/Id"},
+              "clause_id": {"$ref": "common.schema.json#/$defs/Id"},
+              "failure": {"enum": ["UNSUPPORTED", "REJECTED", "GRACE_EXPIRED", "LOST"]},
+              "missing_stream_refs": {
+                "type": "array",
+                "items": {"$ref": "common.schema.json#/$defs/Id"},
+                "uniqueItems": true
+              }
+            },
+            "required": ["brief_id", "clause_id", "failure", "missing_stream_refs"],
+            "additionalProperties": false
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": ["layer", "finding_refs", "intent_status", "phase_contexts", "clause_failures"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"layer": {"const": "RULE"}}, "required": ["layer"]},
+          "then": {"not": {"required": ["confidence"]}}
+        },
+        {
+          "if": {"properties": {"intent_status": {"const": "KNOWN"}}, "required": ["intent_status"]},
+          "then": {"properties": {"phase_contexts": {"minItems": 1}}, "required": ["phase_contexts"]}
+        },
+        {
+          "if": {"properties": {"layer": {"const": "RULE_WITH_SEMANTIC_EVIDENCE"}}, "required": ["layer"]},
+          "then": {
+            "properties": {"finding_refs": {"minItems": 1}, "rule_ref": {"$ref": "common.schema.json#/$defs/Id"}},
+            "required": ["finding_refs", "rule_ref"]
+          }
+        }
+      ]
+    },
+    "DerivedObservation": {
+      "type": "object",
+      "properties": {
+        "observation_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "producer": {"$ref": "common.schema.json#/$defs/Producer"},
+        "captured_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+        "source": {"$ref": "common.schema.json#/$defs/Source"},
+        "domain": {"enum": ["USER", "BODY", "WORLD"]},
+        "kind": {
+          "$ref": "common.schema.json#/$defs/ReasonCode",
+          "pattern": "^(user|body|world)/[a-z][a-z0-9_]*$"
+        },
+        "encoding": {"$ref": "common.schema.json#/$defs/Id"},
+        "upstream_refs": {
+          "type": "array",
+          "items": {"$ref": "common.schema.json#/$defs/Id"},
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "scope": {"$ref": "common.schema.json#/$defs/Scope"},
+        "evidence_refs": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/Id"}, "uniqueItems": true},
+        "payload_ref": {"$ref": "common.schema.json#/$defs/Id"},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "detector_ref": {"$ref": "common.schema.json#/$defs/Id"},
+        "detector_revision": {"$ref": "common.schema.json#/$defs/Id"},
+        "utterance": {
+          "type": "object",
+          "properties": {
+            "transcript": {"type": "string", "minLength": 1},
+            "speaker_authentication": {"enum": ["AUTHENTICATED", "UNVERIFIED"]},
+            "audio_ref": {"$ref": "common.schema.json#/$defs/Id"}
+          },
+          "required": ["transcript", "speaker_authentication", "audio_ref"],
+          "additionalProperties": false
+        },
+        "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"}
+      },
+      "required": [
+        "observation_id",
+        "producer",
+        "captured_at",
+        "source",
+        "domain",
+        "kind",
+        "encoding",
+        "upstream_refs",
+        "evidence_refs",
+        "payload_ref"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"kind": {"const": "user/utterance"}}, "required": ["kind"]},
+          "then": {"properties": {"domain": {"const": "USER"}}, "required": ["utterance", "domain", "confidence"]},
+          "else": {"not": {"required": ["utterance"]}}
+        }
+      ]
+    },
+    "Observation": {"oneOf": [{"$ref": "#/$defs/MeasuredObservation"}, {"$ref": "#/$defs/DerivedObservation"}]},
+    "MeasuredObservation": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
         "observation_id": {"type": "string", "minLength": 1, "pattern": "^[^\\s]+$"},
         "captured_at": {"$ref": "#/$defs/Timestamp"},
         "source": {"$ref": "#/$defs/Source"},
@@ -197,6 +335,7 @@
         "FORCE_TACTILE",
         "PROPRIOCEPTION",
         "TASK_CONTEXT",
+        "INERTIAL", "AUDIO", "POINT_CLOUD", "THERMAL", "DEPTH",
         "REFERENCE_STANDARD"
       ]
     },

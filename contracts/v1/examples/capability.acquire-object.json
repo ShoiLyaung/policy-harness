@@ -1,10 +1,10 @@
 {
   "protocol_version": "1.0.0",
   "capability_id": "tvla.acquire_object",
-  "capability_revision": "2",
+  "capability_revision": "3",
   "provider_id": "policy.local",
   "policy_version": "design.1",
-  "schema_digest": "sha256:91e8088981450976ee5170e2489ff8a0e85642d28065c4c3496fdd21559dc1a3",
+  "schema_digest": "sha256:aea74cb19ef2c43cfb8a92bf021f2bab95ab2a20a8bebe6d80f4050ae3005b17",
   "description": "在指定实例上建立可验证的控制，将手交到本地维持模式。",
   "interaction": "EXECUTION",
   "parameter_schema": {
@@ -22,6 +22,125 @@
   "body_requirements": {
     "resource_kinds": ["MANIPULATOR", "END_EFFECTOR", "SENSOR"],
     "required_profiles": ["hand.acquire_slow", "hand.retain"]
+  },
+  "monitoring_requirements": {
+    "needs": [
+      {
+        "slot": "target_identity",
+        "kind_id": "generic/target_identity@1",
+        "required": true,
+        "on_coverage_loss": "SOFT_HOLD",
+        "arming_grace_policy_ref": "grace.target_identity@1",
+        "resource_roles": ["arm"],
+        "argument_bindings": [
+          {
+            "argument": "targets",
+            "source": "TARGET",
+            "selector": "$.target_id",
+            "cardinality": "MANY"
+          },
+          {
+            "argument": "forbidden_targets",
+            "source": "FORBIDDEN_TARGETS",
+            "selector": "forbidden_targets",
+            "cardinality": "MANY"
+          }
+        ],
+        "evidence_roles": ["camera"]
+      },
+      {
+        "slot": "motion_envelope",
+        "kind_id": "generic/motion_envelope@1",
+        "required": true,
+        "on_coverage_loss": "SLOW",
+        "arming_grace_policy_ref": "grace.motion_envelope@1",
+        "resource_roles": ["arm"],
+        "argument_bindings": [
+          {
+            "argument": "envelope_policy_ref",
+            "source": "CONSTANT",
+            "value": "acquire-object.motion_envelope@1",
+            "cardinality": "ONE"
+          }
+        ],
+        "evidence_roles": ["arm"]
+      },
+      {
+        "slot": "posture_balance",
+        "kind_id": "generic/posture_balance@1",
+        "required": true,
+        "on_coverage_loss": "SLOW",
+        "arming_grace_policy_ref": "grace.posture_balance@1",
+        "resource_roles": ["arm"],
+        "argument_bindings": [
+          {
+            "argument": "balance_policy_ref",
+            "source": "CONSTANT",
+            "value": "acquire-object.posture_balance@1",
+            "cardinality": "ONE"
+          }
+        ],
+        "evidence_roles": ["arm"]
+      },
+      {
+        "slot": "contact_force_envelope",
+        "kind_id": "generic/contact_force_envelope@1",
+        "required": true,
+        "on_coverage_loss": "SOFT_HOLD",
+        "arming_grace_policy_ref": "grace.contact_force_envelope@1",
+        "resource_roles": ["hand"],
+        "argument_bindings": [
+          {
+            "argument": "threshold_policy_ref",
+            "source": "CONSTANT",
+            "value": "acquire-object.contact_force_envelope@1",
+            "cardinality": "ONE"
+          },
+          {
+            "argument": "evidence_mode",
+            "source": "CONSTANT",
+            "value": "RAW_COUNT_RELATIVE",
+            "cardinality": "ONE"
+          },
+          {"argument": "channel_ids", "source": "CONSTANT", "value": ["index"], "cardinality": "MANY"}
+        ],
+        "evidence_roles": ["hand"]
+      },
+      {
+        "slot": "people_workspace",
+        "kind_id": "generic/people_workspace@1",
+        "required": true,
+        "on_coverage_loss": "SOFT_HOLD",
+        "arming_grace_policy_ref": "grace.people_workspace@1",
+        "resource_roles": ["arm"],
+        "argument_bindings": [
+          {
+            "argument": "workspace_policy_ref",
+            "source": "CONSTANT",
+            "value": "acquire-object.people_workspace@1",
+            "cardinality": "ONE"
+          }
+        ],
+        "evidence_roles": ["camera"]
+      },
+      {
+        "slot": "progress_duration",
+        "kind_id": "generic/progress_duration@1",
+        "required": true,
+        "on_coverage_loss": "SLOW",
+        "arming_grace_policy_ref": "grace.progress_duration@1",
+        "resource_roles": ["arm"],
+        "argument_bindings": [
+          {
+            "argument": "progress_policy_ref",
+            "source": "CONSTANT",
+            "value": "acquire-object.progress_duration@1",
+            "cardinality": "ONE"
+          }
+        ],
+        "evidence_roles": ["invocation"]
+      }
+    ]
   },
   "semantics": {
     "temporal_form": "TRANSIENT",
@@ -97,5 +216,5 @@
   },
   "limits": {"max_runtime_ms": 8000, "start_within_ms": 700, "safety_profiles": ["hand.acquire_slow"]},
   "cancellation": {"strategy": "STOP_AND_HOLD", "max_quiesce_ms": 1200, "fallback_profile": "body.protect"},
-  "extensions": {"x-therblig": {"code": "G", "catalog_revision": "0.1.0"}}
+  "extensions": {"x-therblig": {"code": "G", "catalog_revision": "0.2.0"}}
 }

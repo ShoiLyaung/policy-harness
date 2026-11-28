@@ -4,6 +4,163 @@
   "oneOf": [{"$ref": "#/$defs/Event"}, {"$ref": "#/$defs/ProtectionReceipt"}],
   "$defs": {
     "Event": {
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "interrupt": {
+                "properties": {"affected_execution_ids": {"maxItems": 0}},
+                "required": ["affected_execution_ids"]
+              }
+            },
+            "required": ["interrupt"]
+          },
+          "then": {
+            "anyOf": [
+              {
+                "properties": {
+                  "detection": {"properties": {"phase_contexts": {"minItems": 1}}, "required": ["phase_contexts"]}
+                },
+                "required": ["detection"]
+              },
+              {
+                "properties": {
+                  "detection": {
+                    "properties": {
+                      "intent_status": {"const": "UNKNOWN"},
+                      "layer": {"const": "RULE"},
+                      "rule_ref": {"$ref": "common.schema.json#/$defs/Id"},
+                      "phase_contexts": {"maxItems": 0},
+                      "clause_failures": {"maxItems": 0}
+                    },
+                    "required": ["intent_status", "layer", "rule_ref", "phase_contexts", "clause_failures"]
+                  },
+                  "scope": {"properties": {"resource_ids": {"minItems": 1}}, "required": ["resource_ids"]},
+                  "protection_ref": {"$ref": "common.schema.json#/$defs/Id"}
+                },
+                "required": ["detection", "scope", "protection_ref"]
+              }
+            ]
+          }
+        },
+        {
+          "if": {"required": ["protection_ref"]},
+          "then": {
+            "properties": {
+              "interrupt": {
+                "properties": {"disposition": {"const": "CANCEL_AFFECTED"}},
+                "required": ["disposition"]
+              },
+              "detection": {
+                "properties": {
+                  "rule_ref": {"$ref": "common.schema.json#/$defs/Id"},
+                  "layer": {"enum": ["RULE", "RULE_WITH_SEMANTIC_EVIDENCE"]}
+                },
+                "required": ["rule_ref", "layer"]
+              }
+            },
+            "required": ["interrupt"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "interrupt": {
+                "properties": {"reason_code": {"const": "monitor/required_clause_unarmed"}},
+                "required": ["reason_code"]
+              }
+            },
+            "required": ["interrupt"]
+          },
+          "then": {
+            "properties": {
+              "detection": {
+                "properties": {
+                  "phase_contexts": {"minItems": 1},
+                  "clause_failures": {
+                    "minItems": 1,
+                    "items": {
+                      "properties": {"failure": {"enum": ["UNSUPPORTED", "REJECTED", "GRACE_EXPIRED"]}},
+                      "required": ["failure"]
+                    }
+                  },
+                  "layer": {"const": "RULE"}
+                },
+                "required": ["phase_contexts", "clause_failures"]
+              },
+              "interrupt": {
+                "properties": {"disposition": {"const": "CANCEL_AFFECTED"}},
+                "required": ["disposition"]
+              },
+              "payload": {"properties": {"requested_level": {"enum": ["SLOW", "SOFT_HOLD"]}}},
+              "protection_ref": {"$ref": "common.schema.json#/$defs/Id"}
+            },
+            "required": ["detection", "interrupt", "protection_ref"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "interrupt": {
+                "properties": {"reason_code": {"const": "monitor/clause_coverage_lost"}},
+                "required": ["reason_code"]
+              }
+            },
+            "required": ["interrupt"]
+          },
+          "then": {
+            "properties": {
+              "detection": {
+                "properties": {
+                  "phase_contexts": {"minItems": 1},
+                  "clause_failures": {
+                    "minItems": 1,
+                    "items": {"properties": {"failure": {"enum": ["LOST"]}}, "required": ["failure"]}
+                  },
+                  "layer": {"const": "RULE"}
+                },
+                "required": ["phase_contexts", "clause_failures"]
+              },
+              "interrupt": {
+                "properties": {"disposition": {"const": "CANCEL_AFFECTED"}},
+                "required": ["disposition"]
+              },
+              "payload": {"properties": {"requested_level": {"enum": ["SLOW", "SOFT_HOLD"]}}},
+              "protection_ref": {"$ref": "common.schema.json#/$defs/Id"}
+            },
+            "required": ["detection", "interrupt", "protection_ref"]
+          }
+        },
+        {
+          "if": {"properties": {"payload": {"required": ["requested_level"]}}, "required": ["payload"]},
+          "then": {"required": ["protection_ref"]}
+        },
+        {
+          "if": {
+            "allOf": [
+              {"properties": {"payload": {"required": ["requested_level"]}}, "required": ["payload"]},
+              {
+                "properties": {
+                  "detection": {
+                    "properties": {"layer": {"const": "RULE_WITH_SEMANTIC_EVIDENCE"}},
+                    "required": ["layer"]
+                  }
+                },
+                "required": ["detection"]
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "properties": {"requested_level": {"enum": ["SLOW", "SOFT_HOLD"]}},
+                "required": ["requested_level"]
+              }
+            },
+            "required": ["payload"]
+          }
+        }
+      ],
       "type": "object",
       "properties": {
         "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
@@ -21,6 +178,7 @@
         },
         "payload": {"$ref": "common.schema.json#/$defs/DataMap"},
         "protection_ref": {"$ref": "common.schema.json#/$defs/Id"},
+        "detection": {"$ref": "common.schema.json#/$defs/DetectionContext"},
         "interrupt": {
           "type": "object",
           "properties": {
@@ -47,7 +205,7 @@
         "scope",
         "priority",
         "evidence_refs",
-        "payload"
+        "payload", "interrupt", "detection"
       ],
       "additionalProperties": false
     },

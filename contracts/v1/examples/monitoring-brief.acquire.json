@@ -1,0 +1,142 @@
+{
+  "protocol_version": "1.0.0",
+  "brief_id": "brief.acquire",
+  "producer": {"id": "s2.local", "boot_id": "s2.01", "sequence": 1},
+  "authority_generation": 1,
+  "phase": {
+    "body_ref": {"body_id": "g1-inspire", "profile_revision": "3"},
+    "task_id": "task.cups",
+    "goal_revision": 1,
+    "plan_node_id": "node.acquire",
+    "attempt": 1,
+    "phase_id": "phase.acquire",
+    "resources": [
+      {"resource_id": "RA", "access": "DRIVE"},
+      {"resource_id": "RH", "access": "DRIVE"},
+      {"resource_id": "E", "access": "OBSERVE"}
+    ],
+    "invocation_id": "inv.r1.01"
+  },
+  "expected_protection_epoch": 3,
+  "command_seq": 1,
+  "issued_at": {"t": 1010000000, "clock_domain": "sim.trial-01"},
+  "sent_at": {"t": 1010000000, "clock_domain": "sim.trial-01"},
+  "valid_from": {"t": 1010000000, "clock_domain": "sim.trial-01"},
+  "valid_until": {"t": 1610000000, "clock_domain": "sim.trial-01"},
+  "clauses": [
+    {
+      "clause_id": "target_identity",
+      "kind_id": "generic/target_identity@1",
+      "resource_ids": ["RA"],
+      "arguments": {
+        "targets": [
+          {
+            "entity_id": "cup.red",
+            "scene_id": "scene.01",
+            "grounding": {
+              "bbox": {"value": [180, 92, 45, 70], "frame_id": "camera.optical", "units": "px"},
+              "pose_3d": {
+                "xyz": [0.18, 0.12, 0.06],
+                "frame_id": "table",
+                "units": "m",
+                "quaternion_xyzw": [0, 0, 0, 1]
+              }
+            },
+            "observed_at": {"t": 1000000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+            "source": {"id": "head.camera", "boot_id": "camera.01"},
+            "attributes": {"class": "cup", "color": "red"}
+          }
+        ],
+        "forbidden_targets": [
+          {
+            "entity_id": "cup.blue",
+            "scene_id": "scene.01",
+            "grounding": {
+              "bbox": {"value": [290, 92, 45, 70], "frame_id": "camera.optical", "units": "px"},
+              "pose_3d": {
+                "xyz": [0.29, 0.12, 0.06],
+                "frame_id": "table",
+                "units": "m",
+                "quaternion_xyzw": [0, 0, 0, 1]
+              }
+            },
+            "observed_at": {"t": 1000000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+            "source": {"id": "head.camera", "boot_id": "camera.01"},
+            "attributes": {"class": "cup", "color": "blue"}
+          }
+        ]
+      },
+      "evidence_selectors": ["E"],
+      "required": true,
+      "applicability": "phase.active",
+      "on_coverage_loss": "SOFT_HOLD",
+      "arming_grace_policy_ref": "grace.target_identity@1"
+    },
+    {
+      "clause_id": "motion_envelope",
+      "kind_id": "generic/motion_envelope@1",
+      "resource_ids": ["RA"],
+      "arguments": {"envelope_policy_ref": "acquire-object.motion_envelope@1"},
+      "evidence_selectors": ["RA"],
+      "required": true,
+      "applicability": "phase.active",
+      "on_coverage_loss": "SLOW",
+      "arming_grace_policy_ref": "grace.motion_envelope@1"
+    },
+    {
+      "clause_id": "posture_balance",
+      "kind_id": "generic/posture_balance@1",
+      "resource_ids": ["RA"],
+      "arguments": {"balance_policy_ref": "acquire-object.posture_balance@1"},
+      "evidence_selectors": ["RA"],
+      "required": true,
+      "applicability": "phase.active",
+      "on_coverage_loss": "SLOW",
+      "arming_grace_policy_ref": "grace.posture_balance@1"
+    },
+    {
+      "clause_id": "contact_force_envelope",
+      "kind_id": "generic/contact_force_envelope@1",
+      "resource_ids": ["RH"],
+      "arguments": {
+        "threshold_policy_ref": "acquire-object.contact_force_envelope@1",
+        "evidence_mode": "RAW_COUNT_RELATIVE",
+        "channel_ids": ["index"]
+      },
+      "evidence_selectors": ["RH"],
+      "required": true,
+      "applicability": "phase.active",
+      "on_coverage_loss": "SOFT_HOLD",
+      "arming_grace_policy_ref": "grace.contact_force_envelope@1"
+    },
+    {
+      "clause_id": "people_workspace",
+      "kind_id": "generic/people_workspace@1",
+      "resource_ids": ["RA"],
+      "arguments": {"workspace_policy_ref": "acquire-object.people_workspace@1"},
+      "evidence_selectors": ["E"],
+      "required": true,
+      "applicability": "phase.active",
+      "on_coverage_loss": "SOFT_HOLD",
+      "arming_grace_policy_ref": "grace.people_workspace@1"
+    },
+    {
+      "clause_id": "progress_duration",
+      "kind_id": "generic/progress_duration@1",
+      "resource_ids": ["RA"],
+      "arguments": {"progress_policy_ref": "acquire-object.progress_duration@1"},
+      "evidence_selectors": ["invocation"],
+      "required": true,
+      "applicability": "phase.active",
+      "on_coverage_loss": "SLOW",
+      "arming_grace_policy_ref": "grace.progress_duration@1"
+    }
+  ],
+  "capability_ref": {
+    "provider_id": "policy.local",
+    "capability_id": "tvla.acquire_object",
+    "capability_revision": "3",
+    "schema_digest": "sha256:aea74cb19ef2c43cfb8a92bf021f2bab95ab2a20a8bebe6d80f4050ae3005b17"
+  },
+  "content_digest": "sha256:4bc97c806b9d7b1c2376aa2f67486967db925354221e79161d1f4646857d0628"
+}

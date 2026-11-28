@@ -9,10 +9,10 @@
   "capability_ref": {
     "provider_id": "policy.local",
     "capability_id": "tvla.acquire_object",
-    "capability_revision": "2",
-    "schema_digest": "sha256:91e8088981450976ee5170e2489ff8a0e85642d28065c4c3496fdd21559dc1a3"
+    "capability_revision": "3",
+    "schema_digest": "sha256:aea74cb19ef2c43cfb8a92bf021f2bab95ab2a20a8bebe6d80f4050ae3005b17"
   },
-  "body_ref": {"body_id": "g1-inspire", "profile_revision": "2"},
+  "body_ref": {"body_id": "g1-inspire", "profile_revision": "3"},
   "params": {"target_id": "cup.red"},
   "bindings": [
     {"resource_id": "RA", "role": "arm", "access": "DRIVE"},

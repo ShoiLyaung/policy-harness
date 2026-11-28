@@ -1,0 +1,27 @@
+{
+  "protocol_version": "1.0.0",
+  "operation": "REVOKE",
+  "message_id": "control.red.end",
+  "producer": {"id": "s2.local", "boot_id": "s2.01", "sequence": 6},
+  "brief_id": "brief.acquire",
+  "phase": {
+    "body_ref": {"body_id": "g1-inspire", "profile_revision": "3"},
+    "task_id": "task.cups",
+    "goal_revision": 1,
+    "plan_node_id": "node.acquire",
+    "attempt": 1,
+    "phase_id": "phase.acquire",
+    "resources": [
+      {"resource_id": "RA", "access": "DRIVE"},
+      {"resource_id": "RH", "access": "DRIVE"},
+      {"resource_id": "E", "access": "OBSERVE"}
+    ],
+    "invocation_id": "inv.r1.01"
+  },
+  "authority_generation": 1,
+  "command_seq": 2,
+  "expected_protection_epoch": 3,
+  "content_digest": "sha256:4bc97c806b9d7b1c2376aa2f67486967db925354221e79161d1f4646857d0628",
+  "issued_at": {"t": 1170000000, "clock_domain": "sim.trial-01"},
+  "reason_code": "user/correction"
+}

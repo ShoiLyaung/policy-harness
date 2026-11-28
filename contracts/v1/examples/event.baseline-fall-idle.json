@@ -1,0 +1,23 @@
+{
+  "protocol_version": "1.0.0",
+  "event_id": "event.baseline-fall-idle",
+  "producer": {"id": "monitor.local", "boot_id": "monitor.01", "sequence": 35},
+  "kind": "body/fall",
+  "domain": "BODY",
+  "observed_at": {"t": 1800000000, "clock_domain": "sim.trial-01"},
+  "scope": {"body_id": "g1-inspire", "resource_ids": ["L"]},
+  "priority": "SAFETY",
+  "evidence_refs": ["obs.idle-fall"],
+  "payload": {"requested_level": "STOP_LATCHED"},
+  "protection_ref": "protect.idle-fall",
+  "detection": {
+    "layer": "RULE",
+    "rule_ref": "rule.baseline-fall-unknown-intent@1",
+    "finding_refs": [],
+    "intent_status": "UNKNOWN",
+    "phase_contexts": [],
+    "clause_failures": [],
+    "unknown_reason": "no.active.phase"
+  },
+  "interrupt": {"reason_code": "body/fall", "disposition": "CANCEL_AFFECTED", "affected_execution_ids": []}
+}

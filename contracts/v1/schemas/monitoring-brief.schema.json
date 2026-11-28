@@ -1,0 +1,201 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "monitoring-brief.schema.json",
+  "type": "object",
+  "properties": {
+    "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
+    "brief_id": {"$ref": "common.schema.json#/$defs/Id"},
+    "producer": {"$ref": "common.schema.json#/$defs/Producer"},
+    "authority_generation": {"type": "integer", "minimum": 0},
+    "phase": {"$ref": "#/$defs/Phase"},
+    "capability_ref": {
+      "type": "object",
+      "properties": {
+        "provider_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "capability_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "capability_revision": {"$ref": "common.schema.json#/$defs/Id"},
+        "schema_digest": {"$ref": "common.schema.json#/$defs/Digest"}
+      },
+      "required": ["provider_id", "capability_id", "capability_revision", "schema_digest"],
+      "additionalProperties": false
+    },
+    "expected_protection_epoch": {"type": "integer", "minimum": 0},
+    "command_seq": {"type": "integer", "minimum": 0},
+    "supersedes_ref": {"$ref": "common.schema.json#/$defs/Id"},
+    "issued_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+    "sent_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+    "valid_from": {"$ref": "common.schema.json#/$defs/Timestamp"},
+    "valid_until": {"$ref": "common.schema.json#/$defs/Timestamp"},
+    "clauses": {"type": "array", "items": {"$ref": "#/$defs/MonitoringClause"}, "uniqueItems": true},
+    "content_digest": {"$ref": "common.schema.json#/$defs/Digest"}
+  },
+  "required": [
+    "protocol_version",
+    "brief_id",
+    "producer",
+    "authority_generation",
+    "phase",
+    "expected_protection_epoch",
+    "command_seq",
+    "issued_at",
+    "sent_at",
+    "valid_from",
+    "valid_until",
+    "clauses",
+    "content_digest"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "MonitoringClause": {
+      "type": "object",
+      "properties": {
+        "clause_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "kind_id": {"type": "string", "pattern": "^(generic|x-[a-z0-9][a-z0-9.-]*)/[a-z][a-z0-9_]*@[1-9][0-9]*$"},
+        "resource_ids": {
+          "type": "array",
+          "items": {"$ref": "common.schema.json#/$defs/Id"},
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "arguments": {"type": "object"},
+        "evidence_selectors": {
+          "type": "array",
+          "items": {"$ref": "common.schema.json#/$defs/Id"},
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "required": {"type": "boolean"},
+        "applicability": {"$ref": "common.schema.json#/$defs/Id"},
+        "on_coverage_loss": {"enum": ["SLOW", "SOFT_HOLD"]},
+        "arming_grace_policy_ref": {"$ref": "common.schema.json#/$defs/Id"}
+      },
+      "required": [
+        "clause_id",
+        "kind_id",
+        "resource_ids",
+        "arguments",
+        "evidence_selectors",
+        "required",
+        "applicability"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"required": {"const": true}}, "required": ["required"]},
+          "then": {"required": ["on_coverage_loss", "arming_grace_policy_ref"]},
+          "else": {
+            "not": {"anyOf": [{"required": ["on_coverage_loss"]}, {"required": ["arming_grace_policy_ref"]}]}
+          }
+        },
+        {
+          "if": {"properties": {"kind_id": {"const": "generic/target_identity@1"}}, "required": ["kind_id"]},
+          "then": {
+            "properties": {"arguments": {"$ref": "monitoring-clause-kinds.schema.json#/$defs/target_identity"}},
+            "required": ["arguments"]
+          }
+        },
+        {
+          "if": {"properties": {"kind_id": {"const": "generic/motion_envelope@1"}}, "required": ["kind_id"]},
+          "then": {
+            "properties": {"arguments": {"$ref": "monitoring-clause-kinds.schema.json#/$defs/motion_envelope"}},
+            "required": ["arguments"]
+          }
+        },
+        {
+          "if": {"properties": {"kind_id": {"const": "generic/posture_balance@1"}}, "required": ["kind_id"]},
+          "then": {
+            "properties": {"arguments": {"$ref": "monitoring-clause-kinds.schema.json#/$defs/posture_balance"}},
+            "required": ["arguments"]
+          }
+        },
+        {
+          "if": {
+            "properties": {"kind_id": {"const": "generic/contact_force_envelope@1"}},
+            "required": ["kind_id"]
+          },
+          "then": {
+            "properties": {
+              "arguments": {"$ref": "monitoring-clause-kinds.schema.json#/$defs/contact_force_envelope"}
+            },
+            "required": ["arguments"]
+          }
+        },
+        {
+          "if": {
+            "properties": {"kind_id": {"const": "generic/people_workspace@1"}},
+            "required": ["kind_id"]
+          },
+          "then": {
+            "properties": {"arguments": {"$ref": "monitoring-clause-kinds.schema.json#/$defs/people_workspace"}},
+            "required": ["arguments"]
+          }
+        },
+        {
+          "if": {
+            "properties": {"kind_id": {"const": "generic/progress_duration@1"}},
+            "required": ["kind_id"]
+          },
+          "then": {
+            "properties": {"arguments": {"$ref": "monitoring-clause-kinds.schema.json#/$defs/progress_duration"}},
+            "required": ["arguments"]
+          }
+        }
+      ]
+    },
+    "Phase": {
+      "type": "object",
+      "properties": {
+        "body_ref": {"$ref": "common.schema.json#/$defs/BodyRef"},
+        "task_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "goal_revision": {"type": "integer", "minimum": 0},
+        "plan_node_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "attempt": {"type": "integer", "minimum": 1},
+        "invocation_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "execution_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "phase_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "resources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "resource_id": {"$ref": "common.schema.json#/$defs/Id"},
+              "access": {"$ref": "common.schema.json#/$defs/Access"}
+            },
+            "required": ["resource_id", "access"],
+            "additionalProperties": false
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        }
+      },
+      "required": ["body_ref", "task_id", "goal_revision", "plan_node_id", "attempt", "phase_id", "resources"],
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "clauses": {"contains": {"properties": {"required": {"const": true}}, "required": ["required"]}}
+        },
+        "required": ["clauses"]
+      },
+      "then": {
+        "properties": {
+          "phase": {
+            "properties": {
+              "resources": {
+                "contains": {
+                  "properties": {"access": {"enum": ["DRIVE", "TAKEOVER", "DEPEND", "MAINTAINED"]}},
+                  "required": ["access"]
+                }
+              }
+            },
+            "required": ["resources"]
+          }
+        },
+        "required": ["phase"]
+      }
+    }
+  ]
+}

@@ -30,6 +30,91 @@
       "required": ["resource_kinds", "required_profiles"],
       "additionalProperties": false
     },
+    "monitoring_requirements": {
+      "type": "object",
+      "properties": {
+        "needs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "slot": {"$ref": "common.schema.json#/$defs/Id"},
+              "kind_id": {
+                "type": "string",
+                "pattern": "^(generic|x-[a-z0-9][a-z0-9.-]*)/[a-z][a-z0-9_]*@[1-9][0-9]*$"
+              },
+              "required": {"type": "boolean"},
+              "on_coverage_loss": {"enum": ["SLOW", "SOFT_HOLD"]},
+              "arming_grace_policy_ref": {"$ref": "common.schema.json#/$defs/Id"},
+              "resource_roles": {
+                "type": "array",
+                "items": {"$ref": "common.schema.json#/$defs/Id"},
+                "uniqueItems": true,
+                "minItems": 1
+              },
+              "argument_bindings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "argument": {"$ref": "common.schema.json#/$defs/Id"},
+                    "source": {
+                      "enum": [
+                        "PARAM",
+                        "TARGET",
+                        "FORBIDDEN_TARGETS",
+                        "RESOURCE",
+                        "OBSERVATION",
+                        "BODY_POLICY",
+                        "INVOCATION",
+                        "CONSTANT"
+                      ]
+                    },
+                    "selector": {"$ref": "common.schema.json#/$defs/Id"},
+                    "value": {},
+                    "cardinality": {"enum": ["ONE", "MANY"]}
+                  },
+                  "required": ["argument", "source", "cardinality"],
+                  "additionalProperties": false,
+                  "allOf": [
+                    {
+                      "if": {"properties": {"source": {"const": "CONSTANT"}}, "required": ["source"]},
+                      "then": {"required": ["value"], "not": {"required": ["selector"]}},
+                      "else": {"required": ["selector"], "not": {"required": ["value"]}}
+                    }
+                  ]
+                },
+                "uniqueItems": true,
+                "minItems": 1
+              },
+              "evidence_roles": {
+                "type": "array",
+                "items": {"$ref": "common.schema.json#/$defs/Id"},
+                "uniqueItems": true,
+                "minItems": 1
+              },
+              "approved_policy_ref": {"$ref": "common.schema.json#/$defs/Id"}
+            },
+            "required": ["slot", "kind_id", "required", "resource_roles", "argument_bindings", "evidence_roles"],
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {"properties": {"required": {"const": true}}, "required": ["required"]},
+                "then": {"required": ["on_coverage_loss", "arming_grace_policy_ref"]},
+                "else": {
+                  "not": {
+                    "anyOf": [{"required": ["on_coverage_loss"]}, {"required": ["arming_grace_policy_ref"]}]
+                  }
+                }
+              }
+            ]
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": ["needs"],
+      "additionalProperties": false
+    },
     "semantics": {"$ref": "#/$defs/SemanticSpec"},
     "limits": {
       "type": "object",

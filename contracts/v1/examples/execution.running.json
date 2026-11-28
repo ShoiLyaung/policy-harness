@@ -2,7 +2,7 @@
   "protocol_version": "1.0.0",
   "execution_id": "exec.r1.01",
   "invocation_id": "inv.r1.01",
-  "body_ref": {"body_id": "g1-inspire", "profile_revision": "2"},
+  "body_ref": {"body_id": "g1-inspire", "profile_revision": "3"},
   "state": "RUNNING",
   "revision": 2,
   "admitted_at": {"t": 1020000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
@@ -36,7 +36,7 @@
   "cancel": {"state": "NONE"},
   "core_evidence": {
     "availability": "AVAILABLE",
-    "body_ref": {"body_id": "g1-inspire", "profile_revision": "2"},
+    "body_ref": {"body_id": "g1-inspire", "profile_revision": "3"},
     "source": {"id": "s0.instance", "boot_id": "controller.01"},
     "captured_at": {"t": 1110000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
     "controller_epoch": 3,

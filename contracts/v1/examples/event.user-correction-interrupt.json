@@ -15,6 +15,26 @@
   "evidence_refs": ["obs.asr.01"],
   "payload": {"utterance": "不是红杯，是蓝杯", "candidate_entity_id": "cup.blue"},
   "protection_ref": "protect.04",
+  "detection": {
+    "layer": "RULE_WITH_SEMANTIC_EVIDENCE",
+    "rule_ref": "rule.authenticated-correction@1",
+    "finding_refs": ["finding.correction"],
+    "intent_status": "KNOWN",
+    "phase_contexts": [
+      {
+        "brief_id": "brief.acquire",
+        "clause_ids": ["target_identity"],
+        "task_id": "task.cups",
+        "goal_revision": 1,
+        "plan_node_id": "node.acquire",
+        "attempt": 1,
+        "invocation_id": "inv.r1.01",
+        "execution_id": "exec.r1.01",
+        "evaluated_protection_epoch": 3
+      }
+    ],
+    "clause_failures": []
+  },
   "interrupt": {
     "reason_code": "user/correction",
     "disposition": "CANCEL_AFFECTED",

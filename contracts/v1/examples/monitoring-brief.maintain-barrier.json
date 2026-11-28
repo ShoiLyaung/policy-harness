@@ -1,0 +1,87 @@
+{
+  "protocol_version": "1.0.0",
+  "brief_id": "brief.barrier",
+  "producer": {"id": "s2.local", "boot_id": "s2.01", "sequence": 5},
+  "authority_generation": 1,
+  "phase": {
+    "body_ref": {"body_id": "g1-inspire", "profile_revision": "3"},
+    "task_id": "task.drawer",
+    "goal_revision": 1,
+    "plan_node_id": "node.join",
+    "attempt": 1,
+    "phase_id": "phase.barrier",
+    "resources": [{"resource_id": "LH", "access": "MAINTAINED"}, {"resource_id": "RH", "access": "MAINTAINED"}]
+  },
+  "expected_protection_epoch": 3,
+  "command_seq": 1,
+  "issued_at": {"t": 1010000000, "clock_domain": "sim.trial-01"},
+  "sent_at": {"t": 1010000000, "clock_domain": "sim.trial-01"},
+  "valid_from": {"t": 1010000000, "clock_domain": "sim.trial-01"},
+  "valid_until": {"t": 1610000000, "clock_domain": "sim.trial-01"},
+  "clauses": [
+    {
+      "clause_id": "right_retention",
+      "kind_id": "generic/contact_force_envelope@1",
+      "resource_ids": ["RH"],
+      "arguments": {
+        "evidence_mode": "RAW_COUNT_RELATIVE",
+        "threshold_policy_ref": "barrier.right.retention@1",
+        "channel_ids": ["index"]
+      },
+      "evidence_selectors": ["right.hand.force", "head.camera"],
+      "required": true,
+      "applicability": "phase.active",
+      "on_coverage_loss": "SOFT_HOLD",
+      "arming_grace_policy_ref": "grace.barrier.right.retention@1"
+    },
+    {
+      "clause_id": "left_retention",
+      "kind_id": "generic/contact_force_envelope@1",
+      "resource_ids": ["LH"],
+      "arguments": {
+        "evidence_mode": "RAW_COUNT_RELATIVE",
+        "threshold_policy_ref": "barrier.left.retention@1",
+        "channel_ids": ["index"]
+      },
+      "evidence_selectors": ["left.hand.force", "head.camera"],
+      "required": true,
+      "applicability": "phase.active",
+      "on_coverage_loss": "SOFT_HOLD",
+      "arming_grace_policy_ref": "grace.barrier.left.retention@1"
+    },
+    {
+      "clause_id": "posture_balance",
+      "kind_id": "generic/posture_balance@1",
+      "resource_ids": ["LH", "RH"],
+      "arguments": {"balance_policy_ref": "barrier.support@1"},
+      "evidence_selectors": ["body.joints"],
+      "required": true,
+      "applicability": "phase.active",
+      "on_coverage_loss": "SLOW",
+      "arming_grace_policy_ref": "grace.posture_balance@1"
+    },
+    {
+      "clause_id": "people_workspace",
+      "kind_id": "generic/people_workspace@1",
+      "resource_ids": ["LH", "RH"],
+      "arguments": {"workspace_policy_ref": "barrier.workspace@1"},
+      "evidence_selectors": ["head.camera"],
+      "required": true,
+      "applicability": "phase.active",
+      "on_coverage_loss": "SOFT_HOLD",
+      "arming_grace_policy_ref": "grace.people_workspace@1"
+    },
+    {
+      "clause_id": "progress_duration",
+      "kind_id": "generic/progress_duration@1",
+      "resource_ids": ["LH", "RH"],
+      "arguments": {"progress_policy_ref": "barrier.progress@1"},
+      "evidence_selectors": ["s0.control"],
+      "required": true,
+      "applicability": "phase.active",
+      "on_coverage_loss": "SLOW",
+      "arming_grace_policy_ref": "grace.progress_duration@1"
+    }
+  ],
+  "content_digest": "sha256:49e6f73a8762399e94fcad188d967482ca7ec139d291a7682228262f10ac91c1"
+}

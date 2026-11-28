@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "clause-kind.schema.json",
+  "type": "object",
+  "properties": {
+    "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
+    "kind_id": {"type": "string", "pattern": "^(generic|x-[a-z0-9][a-z0-9.-]*)/[a-z][a-z0-9_]*@[1-9][0-9]*$"},
+    "owner": {"$ref": "common.schema.json#/$defs/Id"},
+    "argument_schema_ref": {"$ref": "common.schema.json#/$defs/Id"},
+    "composition_operator": {"enum": ["INTERSECTION", "UNION_FORBIDDEN", "CONJUNCTION"]},
+    "evaluator_layers": {"type": "array", "items": {"enum": ["RULE", "SEMANTIC"]}, "uniqueItems": true, "minItems": 1},
+    "maximum_level": {"enum": ["SLOW", "SOFT_HOLD", "STOP_LATCHED"]},
+    "approval_requirements": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/Id"}, "uniqueItems": true},
+    "failure_dispositions": {
+      "type": "array",
+      "items": {"enum": ["UNSUPPORTED", "REJECTED", "GRACE_EXPIRED", "LOST"]},
+      "uniqueItems": true,
+      "minItems": 1
+    }
+  },
+  "required": [
+    "protocol_version",
+    "kind_id",
+    "owner",
+    "argument_schema_ref",
+    "composition_operator",
+    "evaluator_layers",
+    "maximum_level",
+    "approval_requirements",
+    "failure_dispositions"
+  ],
+  "additionalProperties": false
+}

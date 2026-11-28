@@ -1,10 +1,10 @@
 {
   "protocol_version": "1.0.0",
   "capability_id": "tvla.join_parts",
-  "capability_revision": "2",
+  "capability_revision": "3",
   "provider_id": "policy.local",
   "policy_version": "design.1",
-  "schema_digest": "sha256:7d049bf816d4367b7680706810b906058d7cb4f85a90592798c9971a97f8700e",
+  "schema_digest": "sha256:95001915ccb774c7a70022d14b5456f5fb2cb410c73ee564cc57d2d687c2b272",
   "description": "展开为姿态准备和受约束接合子目标，以配合证据验收。",
   "interaction": "EXECUTION",
   "parameter_schema": {
@@ -26,6 +26,7 @@
     "resource_kinds": ["MANIPULATOR", "END_EFFECTOR", "SENSOR"],
     "required_profiles": ["body.manip"]
   },
+  "monitoring_requirements": {"needs": []},
   "semantics": {
     "temporal_form": "TRANSIENT",
     "composition": "EXPANDABLE",
@@ -111,5 +112,5 @@
   },
   "limits": {"max_runtime_ms": 8000, "start_within_ms": 700, "safety_profiles": ["body.manip"]},
   "cancellation": {"strategy": "STOP_AND_HOLD", "max_quiesce_ms": 1200, "fallback_profile": "body.protect"},
-  "extensions": {"x-therblig": {"code": "A", "catalog_revision": "0.1.0"}}
+  "extensions": {"x-therblig": {"code": "A", "catalog_revision": "0.2.0"}}
 }

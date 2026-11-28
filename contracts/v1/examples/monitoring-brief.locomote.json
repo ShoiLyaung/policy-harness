@@ -1,0 +1,89 @@
+{
+  "protocol_version": "1.0.0",
+  "brief_id": "brief.walk",
+  "producer": {"id": "s2.local", "boot_id": "s2.01", "sequence": 4},
+  "authority_generation": 1,
+  "phase": {
+    "body_ref": {"body_id": "g1-inspire", "profile_revision": "3"},
+    "task_id": "task.walk",
+    "goal_revision": 1,
+    "plan_node_id": "node.walk",
+    "attempt": 1,
+    "phase_id": "phase.walk",
+    "resources": [{"resource_id": "L", "access": "DRIVE"}],
+    "invocation_id": "inv.walk"
+  },
+  "expected_protection_epoch": 3,
+  "command_seq": 1,
+  "issued_at": {"t": 1010000000, "clock_domain": "sim.trial-01"},
+  "sent_at": {"t": 1010000000, "clock_domain": "sim.trial-01"},
+  "valid_from": {"t": 1010000000, "clock_domain": "sim.trial-01"},
+  "valid_until": {"t": 1610000000, "clock_domain": "sim.trial-01"},
+  "clauses": [
+    {
+      "clause_id": "posture_balance",
+      "kind_id": "generic/posture_balance@1",
+      "resource_ids": ["L"],
+      "arguments": {"balance_policy_ref": "sim.walk.support@1"},
+      "evidence_selectors": ["sim.walk.body.imu", "sim.walk.body.foot_contact"],
+      "required": true,
+      "applicability": "phase.active",
+      "on_coverage_loss": "SLOW",
+      "arming_grace_policy_ref": "grace.posture_balance@1"
+    },
+    {
+      "clause_id": "motion_envelope",
+      "kind_id": "generic/motion_envelope@1",
+      "resource_ids": ["L"],
+      "arguments": {"envelope_policy_ref": "sim.walk.corridor@1"},
+      "evidence_selectors": ["sim.walk.body.imu", "sim.walk.head.depth"],
+      "required": true,
+      "applicability": "phase.active",
+      "on_coverage_loss": "SLOW",
+      "arming_grace_policy_ref": "grace.motion_envelope@1"
+    },
+    {
+      "clause_id": "people_workspace",
+      "kind_id": "generic/people_workspace@1",
+      "resource_ids": ["L"],
+      "arguments": {"workspace_policy_ref": "sim.walk.workspace@1"},
+      "evidence_selectors": ["sim.walk.head.camera"],
+      "required": true,
+      "applicability": "phase.active",
+      "on_coverage_loss": "SOFT_HOLD",
+      "arming_grace_policy_ref": "grace.people_workspace@1"
+    },
+    {
+      "clause_id": "progress_duration",
+      "kind_id": "generic/progress_duration@1",
+      "resource_ids": ["L"],
+      "arguments": {"progress_policy_ref": "sim.walk.progress@1"},
+      "evidence_selectors": ["sim.walk.s0.control"],
+      "required": true,
+      "applicability": "phase.active",
+      "on_coverage_loss": "SLOW",
+      "arming_grace_policy_ref": "grace.progress_duration@1"
+    },
+    {
+      "clause_id": "target_identity",
+      "kind_id": "generic/target_identity@1",
+      "resource_ids": ["L"],
+      "arguments": {
+        "targets": [
+          {
+            "entity_id": "goal.marker",
+            "scene_id": "scene.walk",
+            "grounding": {"point_2d": {"value": [90, 80], "frame_id": "camera.optical", "units": "px"}},
+            "observed_at": {"t": 1010000000, "clock_domain": "sim.trial-01"},
+            "source": {"id": "sim.walk.head.camera", "boot_id": "camera.01"},
+            "attributes": {}
+          }
+        ]
+      },
+      "evidence_selectors": ["sim.walk.head.camera"],
+      "required": false,
+      "applicability": "phase.active"
+    }
+  ],
+  "content_digest": "sha256:cf80c9b454a05a43f08219f23e2fdd3eac8dba73151cc54221f9ede4562f1559"
+}

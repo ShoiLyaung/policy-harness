@@ -1,0 +1,11 @@
+{
+  "protocol_version": "1.0.0",
+  "kind_id": "generic/motion_envelope@1",
+  "owner": "registry.local",
+  "argument_schema_ref": "monitoring-clause-kinds.schema.json#/$defs/motion_envelope",
+  "composition_operator": "INTERSECTION",
+  "evaluator_layers": ["RULE"],
+  "maximum_level": "STOP_LATCHED",
+  "approval_requirements": ["motion.envelope.policy"],
+  "failure_dispositions": ["REJECTED", "UNSUPPORTED", "LOST", "GRACE_EXPIRED"]
+}

@@ -1,0 +1,48 @@
+{
+  "protocol_version": "1.0.0",
+  "finding_id": "finding.wrong",
+  "detector_ref": "vision.local",
+  "detector_revision": "design.1",
+  "kind": "exec/wrong_target_approach",
+  "resource_ids": ["RA", "RH"],
+  "entity_refs": [
+    {
+      "entity_id": "cup.blue",
+      "scene_id": "scene.01",
+      "grounding": {
+        "bbox": {"value": [290, 92, 45, 70], "frame_id": "camera.optical", "units": "px"},
+        "pose_3d": {
+          "xyz": [0.29, 0.12, 0.06],
+          "frame_id": "table",
+          "units": "m",
+          "quaternion_xyzw": [0, 0, 0, 1]
+        }
+      },
+      "observed_at": {"t": 1000000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+      "source": {"id": "head.camera", "boot_id": "camera.01"},
+      "attributes": {"class": "cup", "color": "blue"}
+    }
+  ],
+  "evidence_refs": ["obs.visual.motion"],
+  "capture_interval": {
+    "start": {"t": 1100000000, "clock_domain": "sim.trial-01"},
+    "end": {"t": 1120000000, "clock_domain": "sim.trial-01"}
+  },
+  "evaluated_at": {"t": 1130000000, "clock_domain": "sim.trial-01"},
+  "expires_at": {"t": 1150000000, "clock_domain": "sim.trial-01"},
+  "confidence": 0.8,
+  "confidence_scale_ref": "confidence.visual@1",
+  "phase_contexts": [
+    {
+      "brief_id": "brief.acquire",
+      "clause_ids": ["target_identity"],
+      "task_id": "task.cups",
+      "goal_revision": 1,
+      "plan_node_id": "node.acquire",
+      "attempt": 1,
+      "invocation_id": "inv.r1.01",
+      "execution_id": "exec.r1.01",
+      "evaluated_protection_epoch": 3
+    }
+  ]
+}

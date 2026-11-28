@@ -15,7 +15,7 @@
 S2 由宿主 Adapter、Harness Core 和可替换的基础模型组成。
 Core 负责理解意图、选择行动、委派子任务、验证物理效果和决定恢复方案。
 S1 在受理范围内执行局部策略，S0 管理本地实时控制与写权限。
-Real-time Event Monitor 主动发布事件，并通过本地通道让 S0 立即进入保护状态。
+Real-time Event Monitor 主动提供观测，在需要重新评估时发出中断，并通过本地通道让 S0 立即进入保护状态。
 S2 经 Tool Interface 访问 S1 主路径，也可在可选 profile 下向 S0 发送有界模式请求。
 架构以总仓约束为准。[系统边界](../../README.md) · [整体设计](../../docs/design/README.md)
 
@@ -25,7 +25,8 @@ S2 经 Tool Interface 访问 S1 主路径，也可在可选 profile 下向 S0 �
 | Core ↔ 基础模型 | 目标、证据摘要、候选能力、预算 | 结构化决策建议 | 通过 Core 验证后方可进入派发队列 |
 | Core ↔ S1 | 固定版本的调用切片 | 执行句柄、取消状态、证据 | 受理已声明能力范围 |
 | Core ↔ S0 | 读取状态，可选有界模式请求 | 所有权、保护状态、模式回执 | S0 裁定实际作用范围 |
-| Monitor → Core | 观测引用、事件、中断 | 持久摄入游标 | 触发受影响分支的隔离 |
+| Core → Monitor | 当前阶段简报、刷新、结束或撤销 | 无送达确认 | 先推后派，Monitor 独立运行 |
+| Monitor → Core | 观测引用、带中断的事件 | 持久摄入游标 | 观测进入 Context；中断触发受影响分支的复核或隔离 |
 | Monitor → S0 | 本地保护信号 | 保护回执 | S0 保留实际控制权 |
 
 ## 2. Adapter 与 Core API
@@ -39,7 +40,7 @@ Core 接口是宿主内的调用边界。跨进程协议和可选 profiles 另�
 | `cancel_task` | `principal`、`task_id`、`client_request_id` | 任务取消受理状态 | Core 持久化隔离并协调现有调用 |
 | `stream_task_events` | `principal`、`task_id`、`cursor` | 按任务发布的事件及续读游标 | 可恢复读取，消费者按事件 ID 去重 |
 
-- Codex MCP、DSH 和自定义宿主都可以调用这四个入口。
+- 各宿主适配器都可以调用这四个入口。
 - Adapter 负责参数映射、身份传播、回执与宿主格式转换。
 - Adapter 只读解释进度，所有子任务和重规划决策由 Core 管理。
 - 重复提交以 `principal`、`client_request_id` 和负载摘要关联同一任务。
@@ -49,10 +50,10 @@ Core 接口是宿主内的调用边界。跨进程协议和可选 profiles 另�
 
 ## 3. 决策图
 
-图采用 LangGraph 风格的状态节点、条件边和子图。
+决策图按状态节点、条件边和子图组织。
 `WAIT` 挂起任务决策并等待执行或输入事件，进程外的执行与监测照常继续。
 模型请求可以落后于事件，提交边界以当前目标和资源版本为准。
-恢复时优先读持久记录和原有调用句柄。[LangGraph 图与重放语义](https://docs.langchain.com/oss/python/langgraph/graph-api)
+恢复时优先读持久记录和原有调用句柄。[跨层恢复依据](../../docs/design/s0-and-monitor.md#55-断线恢复与状态核对)
 
 ```text
 INGEST → UPDATE_CONTEXT → INTERPRET_GOAL → PLAN / EXPAND → RESOLVE
@@ -96,6 +97,8 @@ GraphState {
   plan_dag
   bindings: node_id → resolved binding
   attempts: node_id → [invocation_id, execution_id?, view_state]
+  active_briefs: (task_id, node_id, attempt, phase_id) → frozen brief, command high-water mark, known execution
+  rearm_retry: (task_id, plan_node_id, kind_id, failure) → durable counter
   leases_view: body_id → observed leases and dispositions
   pending_interrupts
   producer_cursors: (producer_id, boot_id) → highest contiguous durable sequence
@@ -212,6 +215,14 @@ PlanNode {
 - 接收终态时核对 S0 认证的身体／执行、完整授权历史及 `acquired_resources`；处置逐 ID 唯一且与最终 owner、转移接收方及新代际匹配，`outputs` 经固定 `result_schema` 检验。
 - `FAILED + ACCEPTED` 的未结清资源继续隔离，已独立结清的资源按 S0 历史处置。解封须从核心证据核验绑定原故障和相应资源的恢复回执。`COMPLETED` 需要完整处置及实测稳定。
 
+阶段开始时 Executor 以冻结的 invocation、卡片修订与本体资源机械绑定子句，按部署登记校验参数。缺失必需绑定或冲突则 BLOCKED，不发简报或调用。简报和调用一次持久提交；先推简报，再复核修订围栏、原截止及 epoch 后派发，无须等待 Monitor。发送简报不确认，不因超时重传；按部署固定周期刷新相同摘要与 ID，已受理后追加执行句柄。完成、取消或取代时发一次 END／REVOKE 并停刷。S2 重启按原调用对账后恢复有效阶段刷新，对已结束的阶段发 END。
+
+Inbox 按消息类型分流。观测引用进入 Context，供 Verifier 与 Planner 取证。连续流照常处理；离散派生观测与 Event 共用发布者持久游标，先入原始话语再处理引用它的中断。回放缺口沿用 `resync_checkpoint`。每段话语保留认证状态，是否成为任务输入由 S2 按身份和授权决定；追加目标修订只封住受影响分支。
+
+Event 一律进入中断处理。引用已结束阶段或旧目标的部分仅保留历史，仍须核对当前实际保护。受影响集合取已知执行 ID 与 phase_contexts 解析结果之并集。按 invocation_id 查本地 attempt，句柄缺失用 D8 向 S1 只读查询；未受理则撤下 outbox 并封住 attempt；未决保持隔离直至对账。无调用的屏障以 (task_id, plan_node_id, attempt) 封住节点及依赖分支。对于执行与阶段均不可定位的基线事件，先核验已登记的基线 rule_ref、UNKNOWN 意图、RULE 层、空失败列表、保护引用和非空资源范围。立即封住同身体上资源重叠的 outbox，待 S0 回执后按实际范围核对当前所有者、执行与授权。按 (brief_id, clause_id) 唯一关联阶段上下文中的失败子句，再定位 attempt 与重试计数。保护请求对应 CANCEL_AFFECTED，纯复核为 REEVALUATE。
+
+收到 `monitor/required_clause_unarmed` 后，按缺失流的新鲜证据、变更的能力／参数或子句集决定重规划。只有 GRACE_EXPIRED 可按批准的 `rearm_retry_policy_ref` 同条件有界重试；按 (task_id, plan_node_id, kind_id, failure) 持久计数，跨 attempt 和进程重启累计。UNSUPPORTED 或 REJECTED 不作同条件重试。预算用完或无可行变化则节点 FAILED，Planner 重规划或经 Adapter 请求用户介入。重派先依 D10 对账与 S0 重新受理，再用新 attempt 和新简报。
+
 ### 中断路径
 
 1. 事件摄入器在基础模型调用之外接收中断，并按 producer、boot、sequence 去重。
@@ -268,12 +279,13 @@ Core 不等待慢速推理返回才隔离执行。
 task transaction:
   read current goal_revision and node state
   compare against validated proposal
-  persist frozen invocation, issued_at, start_deadline and idempotency key in outbox
+  persist frozen phase brief and frozen invocation, issued_at, start_deadline and idempotency key in outbox
   commit
 
 send worker:
   reload fencing state and open execution references
-  submit immutable payload with the recorded key
+  push frozen phase brief without waiting
+  recheck fence, deadline and epoch; submit immutable payload with the recorded key
   record receipt or mark the view UNKNOWN
 
 terminal ingest:
@@ -282,7 +294,7 @@ terminal ingest:
   commit verified node progress conditional on current goal_revision
 ```
 
-- 活动调用订阅读取已登记的目标。订阅记录标出可派发、运行中与已隔离的范围。
+- 阶段简报与调用在同一事务冻结；先推后派，存活时周期刷新，终止时停刷。
 - 发送到网络之后出现的中断由 S0 保护代号、S1 取消和原调用对账处理。
 - Worker 恢复时保留旧尝试身份。只有新的物理尝试生成新键。
 - 持久的终态与新鲜的物理状态是两份记录，更换场景或本体后重新观测。
@@ -299,7 +311,7 @@ terminal ingest:
 
 | 场景 | 应观察到的 S2 结果 |
 |---|---|
-| 替换 Codex MCP 或 DSH | 同一 Core API 提交任务，取消与进度含义一致 |
+| 替换宿主适配器 | 同一 Core API 提交任务，取消与进度含义一致 |
 | 替换策略提供者 | 可发现并按通用字段绑定能力，无需改写图节点 |
 | 单个基础模型调用阻塞 | 中断仍被摄入并隔离受影响派发，S0 保护独立生效 |
 | 零回执创建超时 | 按原 invocation 对账，无重复物理派发 |

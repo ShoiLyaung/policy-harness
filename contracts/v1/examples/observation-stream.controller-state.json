@@ -1,0 +1,15 @@
+{
+  "protocol_version": "1.0.0",
+  "stream_id": "s0.control",
+  "stream_revision": "1",
+  "origin": "CONTROLLER_STATE",
+  "class": "CONTROL_STATE",
+  "modality_id": "ownership.protection",
+  "upstream_stream_refs": [],
+  "capture_clock": "sim.trial-01",
+  "frame_policy": "nonspatial",
+  "units_or_encoding": "structured-state",
+  "availability": true,
+  "rate": {"status": "UNSPECIFIED"},
+  "latency": {"status": "UNSPECIFIED"}
+}

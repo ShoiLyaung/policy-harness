@@ -79,6 +79,7 @@
           "channels": {
             "type": "array", "items": {"$ref": "#/$defs/SensorChannel"}, "minItems": 1, "uniqueItems": true
           },
+          "latency": {"$ref": "#/$defs/SensorLatency"},
           "rate": {"$ref": "#/$defs/SensorRate"},
           "calibration": {
             "type": "object",
@@ -255,6 +256,45 @@
       "if": {"properties": {"status": {"const": "UNSPECIFIED"}}},
       "then": {"not": {"required": ["hz"]}},
       "else": {"required": ["hz"]}
+    },
+    "SensorLatency": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {"status": {"const": "UNSPECIFIED"}},
+          "required": ["status"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {"const": "MEASURED"},
+            "value_ms": {"type": "number", "minimum": 0},
+            "from_endpoint": {"$ref": "common.schema.json#/$defs/Id"},
+            "to_endpoint": {"$ref": "common.schema.json#/$defs/Id"},
+            "clock_domains": {
+              "type": "array",
+              "items": {"$ref": "common.schema.json#/$defs/Id"},
+              "uniqueItems": true,
+              "minItems": 1
+            },
+            "statistic": {"$ref": "common.schema.json#/$defs/Id"},
+            "conditions": {"$ref": "common.schema.json#/$defs/Id"},
+            "source": {"$ref": "common.schema.json#/$defs/Id"}
+          },
+          "required": [
+            "status",
+            "value_ms",
+            "from_endpoint",
+            "to_endpoint",
+            "clock_domains",
+            "statistic",
+            "conditions",
+            "source"
+          ],
+          "additionalProperties": false
+        }
+      ]
     },
     "TimingObservation": {
       "type": "object",
