@@ -1,0 +1,7 @@
+pytest
+jsonschema[format]>=4.18
+jsonschema-specifications
+referencing
+PyYAML
+cryptography
+openapi-spec-validator>=0.7
