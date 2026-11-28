@@ -1,6 +1,161 @@
 openapi: 3.1.0
 info:
   title: Policy Interface Protocol
-  version: 1.0.0
-# Add operations once the HTTP contract is agreed.
-paths: {}
+  version: 1.0.0-alpha
+  description: >-
+    The core-execution binding requires an authenticated caller and operation.
+    Deployments supply the credential mechanism. Protocol envelopes retain their own
+    protocol_version. The prediction, body-modes and monitor-events profiles remain unbound.
+paths:
+  /v1/health:
+    get:
+      operationId: getHealth
+      responses:
+        '2XX':
+          description: Service health, supported protocol versions and profiles.
+          content:
+            application/json:
+              schema:
+                $ref: './schemas/health.schema.json'
+        default:
+          $ref: '#/components/responses/TransportError'
+  /v1/capabilities:
+    get:
+      operationId: listCapabilities
+      responses:
+        '2XX':
+          description: Published capability cards.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: './schemas/capability.schema.json'
+        default:
+          $ref: '#/components/responses/TransportError'
+  /v1/executions:
+    post:
+      operationId: createExecution
+      description: >-
+        Record the frozen invocation before reserving resources. Replay of the same authenticated
+        operation, key, invocation ID and digest returns its original admission record.
+        Reuse of a key or invocation ID for a different payload conflicts.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: When supplied, must equal idempotency_key in the invocation.
+          schema:
+            $ref: './schemas/common.schema.json#/$defs/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './schemas/invocation.schema.json'
+      responses:
+        '2XX':
+          description: Durable admission record. ADMITTED includes the stable execution_id.
+          content:
+            application/json:
+              schema:
+                $ref: './schemas/invocation.schema.json#/$defs/InvocationLookup'
+                properties:
+                  status:
+                    enum: [PENDING, REJECTED, ADMITTED]
+        default:
+          $ref: '#/components/responses/TransportError'
+  /v1/executions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ExecutionId'
+    get:
+      operationId: getExecution
+      responses:
+        '2XX':
+          $ref: '#/components/responses/Execution'
+        default:
+          $ref: '#/components/responses/TransportError'
+  /v1/executions/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/ExecutionId'
+    post:
+      operationId: cancelExecution
+      description: >-
+        Match the path and body execution IDs. Merge legitimate cancellation requests for
+        the same execution. Replay returns the winning state and its original timestamps.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Must equal idempotency_key in the normalized CancelRequest.
+          schema:
+            $ref: './schemas/common.schema.json#/$defs/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './schemas/execution.schema.json#/$defs/CancelRequest'
+      responses:
+        '2XX':
+          $ref: '#/components/responses/Execution'
+        default:
+          $ref: '#/components/responses/TransportError'
+  /v1/invocations/{invocation_id}:
+    get:
+      operationId: lookupInvocation
+      description: >-
+        Read the authoritative ledger and inline S0 evidence. ABSENT only excludes a late start
+        after a fresh read beyond the original deadline, with clock uncertainty accounted for,
+        continuous ledger coverage since issue and prior grants ruled out. An unavailable ledger
+        is a transport failure. Unavailable body evidence is reported in core_evidence.
+      parameters:
+        - name: invocation_id
+          in: path
+          required: true
+          schema:
+            $ref: './schemas/common.schema.json#/$defs/Id'
+        - name: body_id
+          in: query
+          description: Original body for the scoped evidence read when a mapping is unavailable.
+          schema:
+            $ref: './schemas/common.schema.json#/$defs/Id'
+        - name: resource_ids
+          in: query
+          description: Original resource scope for that read. Repeat the parameter for each ID.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              $ref: './schemas/common.schema.json#/$defs/Id'
+      responses:
+        '2XX':
+          description: PENDING, REJECTED, ADMITTED or ABSENT at checked_at.
+          content:
+            application/json:
+              schema:
+                $ref: './schemas/invocation.schema.json#/$defs/InvocationLookup'
+        default:
+          $ref: '#/components/responses/TransportError'
+components:
+  parameters:
+    ExecutionId:
+      name: id
+      in: path
+      required: true
+      schema:
+        $ref: './schemas/common.schema.json#/$defs/Id'
+  responses:
+    Execution:
+      description: Execution ledger snapshot with cancellation state and current core_evidence.
+      content:
+        application/json:
+          schema:
+            $ref: './schemas/execution.schema.json'
+    TransportError:
+      description: A transport or request-processing failure, including conflicting idempotent requests.
+      content:
+        application/problem+json:
+          schema:
+            $ref: './schemas/problem.schema.json'

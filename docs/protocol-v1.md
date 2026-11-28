@@ -25,8 +25,8 @@ Verifier 使用新鲜观测检查效果，Harness Core 据此提交进度。
 | `body-modes` | S0 可选 | 有界模式请求、状态和回执 |
 | `monitor-events` | S2 单向推简报；Monitor 主动发布 | 观测数据、带 interrupt 的 Event；S0 独立发布保护应用回执 |
 
-表中端点与传输是评审提案。对象的 2020-12 Schema 与示例独立于 HTTP 绑定。
-[公共对象定义](../contracts/v1/schemas/common.schema.json) · [执行中的消息样例](../contracts/v1/examples/execution.running.json) · [HTTP 绑定占位](../contracts/v1/openapi.yaml)
+`core-execution` 已绑定（v1.0-alpha），其余 profile 按需绑定。对象的 2020-12 Schema 与示例独立于 HTTP 绑定。
+[公共对象定义](../contracts/v1/schemas/common.schema.json) · [执行中的消息样例](../contracts/v1/examples/execution.running.json) · [核心 HTTP 绑定](../contracts/v1/openapi.yaml)
 
 ## 2. 公共形状
 
@@ -489,7 +489,7 @@ S0 在接管事务中先关闭旧令牌的新依赖登记。未安全退出的�
 
 ## 10. 端点、版本和传输
 
-| Profile | 接口提案 | 责任与约束 |
+| Profile | 接口 | 责任与约束 |
 |---|---|---|
 | `core-execution` | `GET /v1/health` | 服务健康及所支持的协议版本和 profiles |
 | `core-execution` | `GET /v1/capabilities` | 发现版本、资源要求、参数与效果 |
@@ -503,7 +503,7 @@ S0 在接管事务中先关闭旧令牌的新依赖登记。未安全退出的�
 | `body-modes` | `GET /v1/body/state` | 查询可授权公开的实测状态和控制所有权 |
 | `monitor-events` | 阶段简报单向刷新；派生观测与中断共用游标重放 | SSE、WebSocket 或 DDS 桥待决。保护走独立本地通道。 |
 
-- 公共对象使用 2020-12，Schema 文件的相对 `$id` 在同一契约根下解析。首次正式发布以 `openapi.yaml` 绑定 HTTP 操作并发布为界。当前 `paths: {}`，`1.0.0` 是发布前草案，Schema 和示例可在本版本内原位修订。
+- 公共对象使用 2020-12，Schema 文件的相对 `$id` 在同一契约根下解析。本次 HTTP 绑定版本为 `1.0.0-alpha`，报文沿用 `protocol_version: 1.0.0`。
 - 协议、策略及能力版本分别管理。调用固定能力版本、内容摘要、本体版本与本次启用的 profiles。
 - 首次发布后冻结已发布形状，新增字段通过新 minor 协商启用，旧端只接收其协商形状。要求新版 BodyProfile 字段的能力对旧形状的对端保持不可派发；删除必需元数据、猜测默认值或改走候补均不能绕过版本检查。
 - 新能力通过发现发布，新本体通过 profile 映射资源与传感，新提供者通过相同 profiles 接入。

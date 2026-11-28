@@ -4,4 +4,5 @@ jsonschema-specifications
 referencing
 PyYAML
 cryptography
-openapi-spec-validator>=0.7
+# Later releases recurse indefinitely through the valid recursive DataValue schema.
+openapi-spec-validator==0.7.1
