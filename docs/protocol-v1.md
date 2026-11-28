@@ -493,7 +493,7 @@ S0 在接管事务中先关闭旧令牌的新依赖登记。未安全退出的�
 |---|---|---|
 | `core-execution` | `GET /v1/health` | 服务健康及所支持的协议版本和 profiles |
 | `core-execution` | `GET /v1/capabilities` | 发现版本、资源要求、参数与效果 |
-| `core-execution` | `POST /v1/executions` | 创建受理记录或拒绝。返回执行句柄供后续对账。 |
+| `core-execution` | `POST /v1/executions` | 返回持久 AdmissionRecord，重投沿用原记录；ADMITTED 携原执行句柄。 |
 | `core-execution` | `GET /v1/executions/{id}` | 返回账本状态、结果和带来源的实时 `core_evidence`。 |
 | `core-execution` | `POST /v1/executions/{id}/cancel` | 强制取消幂等键，按执行合并取消。 |
 | `core-execution` | `GET /v1/invocations/{invocation_id}` | 返回四态回查结果和只读 S0 实测，包括未取得句柄的情形。 |
@@ -511,9 +511,14 @@ S0 在接管事务中先关闭旧令牌的新依赖登记。未安全退出的�
 - `x-*` 只承载可选元数据。运行依赖使用通用字段及已声明的 profile。
 - 两边以同版 Schema 和样例校验互操作。运行时还需验证时序、来源、权限与真实控制处置。
 
+### 遗留问题
+
+v1 尚未固定创建与重放、取消、缺少幂等键或键不匹配、未知执行、认证失败及账本不可用各自的具体 HTTP 状态码。成功响应使用 2XX，包含持久拒绝记录 `REJECTED` 和权威回查结果 `ABSENT`。传输失败使用 `application/problem+json`；账本不可用时无法判定调用缺失。
+回查尚无执行映射时，查询传入原 `body_id`，并为每项原资源重复传入 `resource_ids`。
+
 ## 11. 决策登记
 
-D1–D8、D10 已裁决，D9 单向阶段简报仍在设计中。[总登记](../../docs/design/README.md)
+D1–D12 均已裁决。[总登记](../../docs/design/README.md)
 
 | 决策 | 推荐 | 备选及代价 |
 |---|---|---|

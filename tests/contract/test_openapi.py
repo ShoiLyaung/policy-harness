@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-import pytest
+import openapi_spec_validator
 import yaml
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
@@ -89,22 +89,43 @@ def test_binding():
         assert not problems.is_valid({"reason_code": "conflict"})
 
 
+def test_lookup_query_parameters():
+    params = [local(p) for p in PATHS[LOOKUP].get("parameters", []) + PATHS[LOOKUP]["get"]["parameters"]]
+    query = {p["name"]: p for p in params if p["in"] == "query"}
+    id_schema = {"$ref": "./schemas/common.schema.json#/$defs/Id"}
+    assert {"body_id", "resource_ids"} <= query.keys()
+    assert query["body_id"]["schema"] == id_schema
+    resources = query["resource_ids"]
+    assert resources["schema"] == {"type": "array", "items": id_schema}
+    assert resources["style"] == "form" and resources["explode"] is True
+
+
+def test_health():
+    response = validator("/v1/health", "get")
+    health = {
+        "status": "ok",
+        "protocol_version": "1.0.0",
+        "supported_versions": ["1.0.0"],
+        "profiles": ["core-execution"],
+    }
+    response.validate(health)
+    assert not response.is_valid({**health, "unknown": True})
+    assert not response.is_valid({**health, "supported_versions": ["unknown"]})
+
+
 def test_operation_examples():
-    validator("/v1/health", "get").validate(
-        {
-            "status": "ok",
-            "protocol_version": "1.0.0",
-            "supported_versions": ["1.0.0"],
-            "profiles": ["core-execution"],
-        }
-    )
     validator("/v1/capabilities", "get").validate(examples("capability"))
     for invocation in examples("invocation"):
         validator(CREATE, "post", request=True).validate(invocation)
     for execution in examples("execution"):
         validator(EXECUTION, "get").validate(execution)
-        validator(CANCEL, "post").validate(execution)
-    running = examples("execution")[0]
+    running = json.loads((CONTRACT / "examples/execution.running.json").read_text())
+    canceled = json.loads((CONTRACT / "examples/execution.canceled-after-correction.json").read_text())
+    cancel_response = validator(CANCEL, "post")
+    assert not cancel_response.is_valid(running)
+    cancel_response.validate(canceled)
+    missing_time = {k: v for k, v in canceled["cancel"].items() if k != "requested_at"}
+    assert not cancel_response.is_valid({**canceled, "cancel": missing_time})
     cancel = {
         "protocol_version": running["protocol_version"],
         "execution_id": running["execution_id"],
@@ -112,18 +133,24 @@ def test_operation_examples():
     }
     validator(CANCEL, "post", request=True).validate(cancel)
     for status in ("PENDING", "REJECTED", "ADMITTED", "ABSENT"):
-        record = {k: running[k] for k in ("protocol_version", "invocation_id", "core_evidence")}
-        record.update(
-            status=status, checked_at=running["updated_at"], ledger_covered_from=running["admitted_at"]
-        )
+        record = {k: running[k] for k in ("protocol_version", "invocation_id")}
+        record["status"] = status
         if status == "ADMITTED":
             record["execution_id"] = running["execution_id"]
         if status == "REJECTED":
             record["reason_code"] = "admission/rejected"
-        validator(LOOKUP, "get").validate(record)
+        lookup = validator(LOOKUP, "get")
+        assert not lookup.is_valid(record)
+        lookup.validate(
+            {
+                **record,
+                "checked_at": running["updated_at"],
+                "ledger_covered_from": running["admitted_at"],
+                "core_evidence": running["core_evidence"],
+            }
+        )
         assert validator(CREATE, "post").is_valid(record) == (status != "ABSENT")
 
 
 def test_openapi_31():
-    spec_validator = pytest.importorskip("openapi_spec_validator")
-    spec_validator.validate(SPEC, base_uri=BASE)
+    openapi_spec_validator.validate(SPEC, base_uri=BASE)

@@ -88,27 +88,16 @@
     }
   ],
   "$defs": {
-    "InvocationLookup": {
+    "LedgerRecord": {
       "type": "object",
       "properties": {
         "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
         "invocation_id": {"$ref": "common.schema.json#/$defs/Id"},
         "status": {"enum": ["PENDING", "REJECTED", "ADMITTED", "ABSENT"]},
-        "checked_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
-        "ledger_covered_from": {"$ref": "common.schema.json#/$defs/Timestamp"},
-        "core_evidence": {"$ref": "common.schema.json#/$defs/CoreEvidence"},
         "execution_id": {"$ref": "common.schema.json#/$defs/Id"},
         "reason_code": {"$ref": "common.schema.json#/$defs/ReasonCode"}
       },
-      "required": [
-        "protocol_version",
-        "invocation_id",
-        "status",
-        "checked_at",
-        "ledger_covered_from",
-        "core_evidence"
-      ],
-      "additionalProperties": false,
+      "required": ["protocol_version", "invocation_id", "status"],
       "allOf": [
         {
           "if": {"properties": {"status": {"const": "ADMITTED"}}, "required": ["status"]},
@@ -121,6 +110,21 @@
           "else": {"not": {"anyOf": [{"required": ["reason_code"]}]}}
         }
       ]
+    },
+    "InvocationLookup": {
+      "$ref": "#/$defs/LedgerRecord",
+      "properties": {
+        "checked_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+        "ledger_covered_from": {"$ref": "common.schema.json#/$defs/Timestamp"},
+        "core_evidence": {"$ref": "common.schema.json#/$defs/CoreEvidence"}
+      },
+      "required": ["checked_at", "ledger_covered_from", "core_evidence"],
+      "unevaluatedProperties": false
+    },
+    "AdmissionRecord": {
+      "$ref": "#/$defs/LedgerRecord",
+      "properties": {"status": {"enum": ["PENDING", "REJECTED", "ADMITTED"]}},
+      "unevaluatedProperties": false
     }
   }
 }

@@ -7,6 +7,7 @@ from referencing import Registry, Resource
 
 
 def test_body_compatibility():
+    """fixtures/legacy is the frozen g1-inspire@2 snapshot from harness 674c47b for backward compatibility."""
     contracts = Path(__file__).resolve().parents[2] / "contracts/v1"
     schemas = {p.name: json.loads(p.read_text()) for p in (contracts / "schemas").glob("*.schema.json")}
     base = "https://contract.invalid/v1/"
@@ -28,7 +29,6 @@ def test_body_compatibility():
     legacy = json.loads((fixtures / "body-profile.g1-inspire.json").read_text())
     pre_schema = json.loads((fixtures / "body-profile.schema.json").read_text())
     oldreg = registry.with_resource(base + pre_schema["$id"], Resource.from_contents(pre_schema))
-    oldv = Draft202012Validator({"$ref": base + "body-profile.schema.json"}, registry=oldreg)
     oldreg = oldreg.with_resource(
         base + "common.schema.json",
         Resource.from_contents(json.loads((fixtures / "common.schema.json").read_text())),

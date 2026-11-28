@@ -1,6 +1,7 @@
 import copy
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -29,9 +30,12 @@ def test_monitoring():
     for name, v in examples.items():
         assert valid(name.split(".")[0], v), name
 
+    node = shutil.which("node")
+    assert node, "Node.js (node) is required for the RFC 8785 digest checks"
+
     def hashjcs(v):
         return subprocess.check_output(
-            ["node", Path(__file__).with_name("digest.cjs")], input=json.dumps(v, allow_nan=False).encode()
+            [node, Path(__file__).with_name("digest.cjs")], input=json.dumps(v, allow_nan=False).encode()
         ).decode()
 
     bp = select("body-profile")[0]

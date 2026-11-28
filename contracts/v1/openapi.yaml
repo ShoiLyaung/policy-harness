@@ -59,10 +59,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: './schemas/invocation.schema.json#/$defs/InvocationLookup'
-                properties:
-                  status:
-                    enum: [PENDING, REJECTED, ADMITTED]
+                $ref: './schemas/invocation.schema.json#/$defs/AdmissionRecord'
         default:
           $ref: '#/components/responses/TransportError'
   /v1/executions/{id}:
@@ -98,7 +95,16 @@ paths:
               $ref: './schemas/execution.schema.json#/$defs/CancelRequest'
       responses:
         '2XX':
-          $ref: '#/components/responses/Execution'
+          description: Execution with its registered cancellation state and original timestamps.
+          content:
+            application/json:
+              schema:
+                $ref: './schemas/execution.schema.json'
+                properties:
+                  cancel:
+                    properties:
+                      state:
+                        not: {const: NONE}
         default:
           $ref: '#/components/responses/TransportError'
   /v1/invocations/{invocation_id}:
