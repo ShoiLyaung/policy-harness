@@ -1,0 +1,119 @@
+{
+  "protocol_version": "1.0.0",
+  "brief_id": "brief.left",
+  "producer": {"id": "s2.local", "boot_id": "s2.01", "sequence": 3},
+  "authority_generation": 1,
+  "phase": {
+    "body_ref": {"body_id": "g1-inspire", "profile_revision": "3"},
+    "task_id": "task.drawer",
+    "goal_revision": 1,
+    "plan_node_id": "node.drawer.left",
+    "attempt": 1,
+    "phase_id": "phase.left",
+    "resources": [
+      {"resource_id": "LA", "access": "DRIVE"},
+      {"resource_id": "LH", "access": "DRIVE"},
+      {"resource_id": "E", "access": "OBSERVE"}
+    ],
+    "invocation_id": "inv.drawer.left"
+  },
+  "expected_protection_epoch": 3,
+  "command_seq": 1,
+  "issued_at": {"t": 1010000000, "clock_domain": "sim.trial-01"},
+  "sent_at": {"t": 1010000000, "clock_domain": "sim.trial-01"},
+  "valid_from": {"t": 1010000000, "clock_domain": "sim.trial-01"},
+  "valid_until": {"t": 1610000000, "clock_domain": "sim.trial-01"},
+  "clauses": [
+    {
+      "clause_id": "target_identity",
+      "kind_id": "generic/target_identity@1",
+      "resource_ids": ["LA"],
+      "arguments": {
+        "targets": [
+          {
+            "entity_id": "drawer.left",
+            "scene_id": "scene.drawer",
+            "grounding": {
+              "mask_ref": {"frame_id": "camera.optical", "units": "px", "payload_ref": "mask.drawer.left"}
+            },
+            "observed_at": {"t": 1000000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+            "source": {"id": "head.camera", "boot_id": "camera.01"},
+            "attributes": {"class": "drawer"}
+          }
+        ],
+        "forbidden_targets": []
+      },
+      "evidence_selectors": ["E"],
+      "required": true,
+      "applicability": "phase.active",
+      "on_coverage_loss": "SOFT_HOLD",
+      "arming_grace_policy_ref": "grace.target_identity@1"
+    },
+    {
+      "clause_id": "motion_envelope",
+      "kind_id": "generic/motion_envelope@1",
+      "resource_ids": ["LA"],
+      "arguments": {"envelope_policy_ref": "open-drawer.motion_envelope@1"},
+      "evidence_selectors": ["LA"],
+      "required": true,
+      "applicability": "phase.active",
+      "on_coverage_loss": "SLOW",
+      "arming_grace_policy_ref": "grace.motion_envelope@1"
+    },
+    {
+      "clause_id": "posture_balance",
+      "kind_id": "generic/posture_balance@1",
+      "resource_ids": ["LA"],
+      "arguments": {"balance_policy_ref": "open-drawer.posture_balance@1"},
+      "evidence_selectors": ["LA"],
+      "required": true,
+      "applicability": "phase.active",
+      "on_coverage_loss": "SLOW",
+      "arming_grace_policy_ref": "grace.posture_balance@1"
+    },
+    {
+      "clause_id": "contact_force_envelope",
+      "kind_id": "generic/contact_force_envelope@1",
+      "resource_ids": ["LH"],
+      "arguments": {
+        "threshold_policy_ref": "open-drawer.contact_force_envelope@1",
+        "evidence_mode": "RAW_COUNT_RELATIVE",
+        "channel_ids": ["index"]
+      },
+      "evidence_selectors": ["LH"],
+      "required": true,
+      "applicability": "phase.active",
+      "on_coverage_loss": "SOFT_HOLD",
+      "arming_grace_policy_ref": "grace.contact_force_envelope@1"
+    },
+    {
+      "clause_id": "people_workspace",
+      "kind_id": "generic/people_workspace@1",
+      "resource_ids": ["LA"],
+      "arguments": {"workspace_policy_ref": "open-drawer.people_workspace@1"},
+      "evidence_selectors": ["E"],
+      "required": true,
+      "applicability": "phase.active",
+      "on_coverage_loss": "SOFT_HOLD",
+      "arming_grace_policy_ref": "grace.people_workspace@1"
+    },
+    {
+      "clause_id": "progress_duration",
+      "kind_id": "generic/progress_duration@1",
+      "resource_ids": ["LA"],
+      "arguments": {"progress_policy_ref": "open-drawer.progress_duration@1"},
+      "evidence_selectors": ["invocation"],
+      "required": true,
+      "applicability": "phase.active",
+      "on_coverage_loss": "SLOW",
+      "arming_grace_policy_ref": "grace.progress_duration@1"
+    }
+  ],
+  "content_digest": "sha256:8824eaf6cc12c4fa1741f7e78af9179ba64702429f8c2e0c15f4b6a2968d15da",
+  "capability_ref": {
+    "provider_id": "policy.local",
+    "capability_id": "tvla.open_drawer",
+    "capability_revision": "3",
+    "schema_digest": "sha256:1f7e902cfc69e00fdfb1c56f431cbe00b8be635491bde6ff41140872968f4990"
+  }
+}

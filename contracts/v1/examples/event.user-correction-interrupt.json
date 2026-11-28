@@ -1,0 +1,44 @@
+{
+  "protocol_version": "1.0.0",
+  "event_id": "event.correction.01",
+  "producer": {"id": "monitor.local", "boot_id": "monitor.01", "sequence": 17},
+  "kind": "user/correction",
+  "domain": "USER",
+  "observed_at": {"t": 1160000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "scope": {
+    "body_id": "g1-inspire",
+    "resource_ids": ["RA", "RH"],
+    "task_id": "task.cups",
+    "execution_ids": ["exec.r1.01"]
+  },
+  "priority": "URGENT",
+  "evidence_refs": ["obs.asr.01"],
+  "payload": {"utterance": "不是红杯，是蓝杯", "candidate_entity_id": "cup.blue"},
+  "protection_ref": "protect.04",
+  "detection": {
+    "layer": "RULE_WITH_SEMANTIC_EVIDENCE",
+    "rule_ref": "rule.authenticated-correction@1",
+    "finding_refs": ["finding.correction"],
+    "intent_status": "KNOWN",
+    "phase_contexts": [
+      {
+        "brief_id": "brief.acquire",
+        "clause_ids": ["target_identity"],
+        "task_id": "task.cups",
+        "goal_revision": 1,
+        "plan_node_id": "node.acquire",
+        "attempt": 1,
+        "invocation_id": "inv.r1.01",
+        "execution_id": "exec.r1.01",
+        "evaluated_protection_epoch": 3
+      }
+    ],
+    "clause_failures": []
+  },
+  "interrupt": {
+    "reason_code": "user/correction",
+    "disposition": "CANCEL_AFFECTED",
+    "affected_execution_ids": ["exec.r1.01"],
+    "goal_revision_hint": 1
+  }
+}

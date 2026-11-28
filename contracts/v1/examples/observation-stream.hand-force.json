@@ -1,0 +1,15 @@
+{
+  "protocol_version": "1.0.0",
+  "stream_id": "right.hand.force",
+  "stream_revision": "1",
+  "origin": "BODY_SENSOR",
+  "class": "INTEROCEPTION",
+  "modality_id": "axial.load",
+  "upstream_stream_refs": [],
+  "capture_clock": "sim.trial-01",
+  "frame_policy": "nonspatial",
+  "units_or_encoding": "count",
+  "availability": true,
+  "latency": {"status": "UNSPECIFIED"},
+  "sensor_ref": {"body_ref": {"body_id": "g1-inspire", "profile_revision": "3"}, "sensor_id": "right.hand.force"}
+}

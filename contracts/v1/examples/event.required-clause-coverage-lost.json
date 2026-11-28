@@ -1,0 +1,44 @@
+{
+  "protocol_version": "1.0.0",
+  "event_id": "event.required-clause-coverage-lost",
+  "producer": {"id": "monitor.local", "boot_id": "monitor.01", "sequence": 32},
+  "kind": "monitor/clause_coverage_lost",
+  "domain": "EXECUTION",
+  "observed_at": {"t": 1140000000, "clock_domain": "sim.trial-01"},
+  "scope": {"body_id": "g1-inspire", "resource_ids": ["L"], "task_id": "task.walk"},
+  "priority": "SAFETY",
+  "evidence_refs": ["sim.walk.support.available", "sim.walk.support.lost"],
+  "payload": {"requested_level": "SLOW"},
+  "protection_ref": "protect.required-clause-coverage-lost",
+  "detection": {
+    "layer": "RULE",
+    "rule_ref": "rule.required-clause-coverage-lost@1",
+    "finding_refs": [],
+    "intent_status": "KNOWN",
+    "phase_contexts": [
+      {
+        "brief_id": "brief.walk",
+        "clause_ids": ["posture_balance"],
+        "task_id": "task.walk",
+        "goal_revision": 1,
+        "plan_node_id": "node.walk",
+        "attempt": 1,
+        "invocation_id": "inv.walk",
+        "evaluated_protection_epoch": 3
+      }
+    ],
+    "clause_failures": [
+      {
+        "clause_id": "posture_balance",
+        "failure": "LOST",
+        "missing_stream_refs": ["sim.walk.body.foot_contact"],
+        "brief_id": "brief.walk"
+      }
+    ]
+  },
+  "interrupt": {
+    "reason_code": "monitor/clause_coverage_lost",
+    "disposition": "CANCEL_AFFECTED",
+    "affected_execution_ids": []
+  }
+}

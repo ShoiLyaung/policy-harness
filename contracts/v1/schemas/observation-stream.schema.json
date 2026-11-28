@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "observation-stream.schema.json",
+  "oneOf": [{"$ref": "#/$defs/Descriptor"}, {"$ref": "#/$defs/SampleHeader"}],
+  "$defs": {
+    "Descriptor": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
+        "stream_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "stream_revision": {"$ref": "common.schema.json#/$defs/Id"},
+        "origin": {"enum": ["BODY_SENSOR", "EXTERNAL_SENSOR", "DERIVED", "CONTROLLER_STATE"]},
+        "class": {"enum": ["INTEROCEPTION", "EXTEROCEPTION", "CONTROL_STATE"]},
+        "modality_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "sensor_ref": {
+          "type": "object",
+          "properties": {
+            "body_ref": {"$ref": "common.schema.json#/$defs/BodyRef"},
+            "sensor_id": {"$ref": "common.schema.json#/$defs/Id"}
+          },
+          "required": ["body_ref", "sensor_id"],
+          "additionalProperties": false
+        },
+        "upstream_stream_refs": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/Id"}, "uniqueItems": true},
+        "capture_clock": {"$ref": "common.schema.json#/$defs/Id"},
+        "frame_policy": {"$ref": "common.schema.json#/$defs/Id"},
+        "units_or_encoding": {"$ref": "common.schema.json#/$defs/Id"},
+        "availability": {"type": "boolean"},
+        "freshness_policy_ref": {"$ref": "common.schema.json#/$defs/Id"},
+        "rate": {"$ref": "body-profile.schema.json#/$defs/SensorRate"},
+        "latency": {"$ref": "body-profile.schema.json#/$defs/SensorLatency"},
+        "measurement_method": {"$ref": "body-profile.schema.json#/properties/sensors/items/properties/measurement_method"},
+        "calibration": {"$ref": "body-profile.schema.json#/properties/sensors/items/properties/calibration"},
+        "channels": {"$ref": "body-profile.schema.json#/properties/sensors/items/properties/channels"},
+        "validation_status": {"$ref": "body-profile.schema.json#/properties/sensors/items/properties/validation_status"}
+      },
+      "required": [
+        "protocol_version",
+        "stream_id",
+        "stream_revision",
+        "origin",
+        "class",
+        "modality_id",
+        "upstream_stream_refs",
+        "capture_clock",
+        "frame_policy",
+        "units_or_encoding",
+        "availability",
+        "latency"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"origin": {"const": "BODY_SENSOR"}}, "required": ["origin"]},
+          "then": {"required": ["sensor_ref"]}
+        },
+        {
+          "if": {"properties": {"origin": {"const": "CONTROLLER_STATE"}}, "required": ["origin"]},
+          "then": {"properties": {"class": {"const": "CONTROL_STATE"}}, "required": ["class"]}
+        },
+        {
+          "if": {"properties": {"origin": {"const": "DERIVED"}}, "required": ["origin"]},
+          "then": {
+            "properties": {"upstream_stream_refs": {"minItems": 1}},
+            "required": ["upstream_stream_refs"]
+          }
+        },
+        {
+          "if": {"properties": {"class": {"const": "CONTROL_STATE"}}, "required": ["class"]},
+          "then": {"properties": {"origin": {"const": "CONTROLLER_STATE"}}, "required": ["origin"]}
+        },
+        {"if": {"not": {"required": ["sensor_ref"]}}, "then": {"required": ["rate"]}}
+      ]
+    },
+    "SampleHeader": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
+        "stream_ref": {"$ref": "common.schema.json#/$defs/Id"},
+        "source": {"$ref": "common.schema.json#/$defs/Source"},
+        "sequence": {"type": "integer", "minimum": 0},
+        "captured_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+        "received_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+        "quality": {"$ref": "common.schema.json#/$defs/Id"},
+        "validity_or_saturation_mask": {"type": "array", "items": {"type": "boolean"}},
+        "observation_ref": {"$ref": "common.schema.json#/$defs/Id"},
+        "state_ref": {"$ref": "common.schema.json#/$defs/Id"}
+      },
+      "required": ["protocol_version", "stream_ref", "source", "sequence", "captured_at", "quality"],
+      "additionalProperties": false,
+      "oneOf": [{"required": ["observation_ref"]}, {"required": ["state_ref"]}]
+    }
+  }
+}

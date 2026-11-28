@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "monitoring-clause-kinds.schema.json",
+  "$defs": {
+    "target_identity": {
+      "type": "object",
+      "properties": {
+        "targets": {
+          "type": "array",
+          "items": {"$ref": "common.schema.json#/$defs/EntityRef"},
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "forbidden_targets": {
+          "type": "array",
+          "items": {"$ref": "common.schema.json#/$defs/EntityRef"},
+          "uniqueItems": true
+        },
+        "destinations": {
+          "type": "array",
+          "items": {"$ref": "common.schema.json#/$defs/EntityRef"},
+          "uniqueItems": true,
+          "minItems": 1
+        }
+      },
+      "required": ["targets"],
+      "additionalProperties": false
+    },
+    "motion_envelope": {
+      "type": "object",
+      "properties": {
+        "envelope_policy_ref": {"$ref": "common.schema.json#/$defs/Id"},
+        "geometry_refs": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/Id"}, "uniqueItems": true}
+      },
+      "required": ["envelope_policy_ref"],
+      "additionalProperties": false
+    },
+    "posture_balance": {
+      "type": "object",
+      "properties": {"balance_policy_ref": {"$ref": "common.schema.json#/$defs/Id"}},
+      "required": ["balance_policy_ref"],
+      "additionalProperties": false
+    },
+    "contact_force_envelope": {
+      "type": "object",
+      "properties": {
+        "evidence_mode": {"enum": ["RAW_COUNT_RELATIVE", "VALIDATED_FORCE"]},
+        "threshold_policy_ref": {"$ref": "common.schema.json#/$defs/Id"},
+        "channel_ids": {
+          "type": "array",
+          "items": {"$ref": "common.schema.json#/$defs/Id"},
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "validation_record_refs": {
+          "type": "array",
+          "items": {"$ref": "common.schema.json#/$defs/Id"},
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "calibration_rev": {"$ref": "common.schema.json#/$defs/Id"}
+      },
+      "required": ["evidence_mode", "threshold_policy_ref", "channel_ids"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {"evidence_mode": {"const": "VALIDATED_FORCE"}},
+            "required": ["evidence_mode"]
+          },
+          "then": {"required": ["validation_record_refs", "calibration_rev"]}
+        }
+      ]
+    },
+    "people_workspace": {
+      "type": "object",
+      "properties": {
+        "workspace_policy_ref": {"$ref": "common.schema.json#/$defs/Id"},
+        "exclusion_refs": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/Id"}, "uniqueItems": true}
+      },
+      "required": ["workspace_policy_ref"],
+      "additionalProperties": false
+    },
+    "progress_duration": {
+      "type": "object",
+      "properties": {"progress_policy_ref": {"$ref": "common.schema.json#/$defs/Id"}},
+      "required": ["progress_policy_ref"],
+      "additionalProperties": false
+    }
+  }
+}

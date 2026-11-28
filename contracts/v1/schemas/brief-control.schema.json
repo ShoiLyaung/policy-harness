@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brief-control.schema.json",
+  "type": "object",
+  "properties": {
+    "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
+    "operation": {"enum": ["END", "REVOKE"]},
+    "message_id": {"$ref": "common.schema.json#/$defs/Id"},
+    "producer": {"$ref": "common.schema.json#/$defs/Producer"},
+    "brief_id": {"$ref": "common.schema.json#/$defs/Id"},
+    "phase": {"$ref": "monitoring-brief.schema.json#/$defs/Phase"},
+    "authority_generation": {"type": "integer", "minimum": 0},
+    "command_seq": {"type": "integer", "minimum": 0},
+    "expected_protection_epoch": {"type": "integer", "minimum": 0},
+    "content_digest": {"$ref": "common.schema.json#/$defs/Digest"},
+    "issued_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+    "reason_code": {"$ref": "common.schema.json#/$defs/ReasonCode"}
+  },
+  "required": [
+    "protocol_version",
+    "operation",
+    "message_id",
+    "producer",
+    "brief_id",
+    "phase",
+    "authority_generation",
+    "command_seq",
+    "expected_protection_epoch",
+    "content_digest",
+    "issued_at",
+    "reason_code"
+  ],
+  "additionalProperties": false
+}

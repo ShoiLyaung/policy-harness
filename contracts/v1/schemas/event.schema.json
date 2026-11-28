@@ -1,0 +1,243 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "event.schema.json",
+  "oneOf": [{"$ref": "#/$defs/Event"}, {"$ref": "#/$defs/ProtectionReceipt"}],
+  "$defs": {
+    "Event": {
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "interrupt": {
+                "properties": {"affected_execution_ids": {"maxItems": 0}},
+                "required": ["affected_execution_ids"]
+              }
+            },
+            "required": ["interrupt"]
+          },
+          "then": {
+            "anyOf": [
+              {
+                "properties": {
+                  "detection": {"properties": {"phase_contexts": {"minItems": 1}}, "required": ["phase_contexts"]}
+                },
+                "required": ["detection"]
+              },
+              {
+                "properties": {
+                  "detection": {
+                    "properties": {
+                      "intent_status": {"const": "UNKNOWN"},
+                      "layer": {"const": "RULE"},
+                      "rule_ref": {"$ref": "common.schema.json#/$defs/Id", "pattern": "^baseline/[a-z][a-z0-9_]*@[1-9][0-9]*$"},
+                      "phase_contexts": {"maxItems": 0},
+                      "clause_failures": {"maxItems": 0}
+                    },
+                    "required": ["intent_status", "layer", "rule_ref", "phase_contexts", "clause_failures"]
+                  },
+                  "scope": {
+                    "properties": {"resource_ids": {"minItems": 1}, "execution_ids": {"maxItems": 0}},
+                    "required": ["resource_ids"]
+                  },
+                  "protection_ref": {"$ref": "common.schema.json#/$defs/Id"}
+                },
+                "required": ["detection", "scope", "protection_ref"]
+              }
+            ]
+          }
+        },
+        {
+          "if": {"required": ["protection_ref"]},
+          "then": {
+            "properties": {
+              "interrupt": {
+                "properties": {"disposition": {"const": "CANCEL_AFFECTED"}},
+                "required": ["disposition"]
+              },
+              "detection": {
+                "properties": {
+                  "rule_ref": {"$ref": "common.schema.json#/$defs/Id"},
+                  "layer": {"enum": ["RULE", "RULE_WITH_SEMANTIC_EVIDENCE"]}
+                },
+                "required": ["rule_ref", "layer"]
+              }
+            },
+            "required": ["interrupt"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "interrupt": {
+                "properties": {"reason_code": {"const": "monitor/required_clause_unarmed"}},
+                "required": ["reason_code"]
+              }
+            },
+            "required": ["interrupt"]
+          },
+          "then": {
+            "properties": {
+              "detection": {
+                "properties": {
+                  "phase_contexts": {"minItems": 1},
+                  "clause_failures": {
+                    "minItems": 1,
+                    "items": {
+                      "properties": {"failure": {"enum": ["UNSUPPORTED", "REJECTED", "GRACE_EXPIRED"]}},
+                      "required": ["failure"]
+                    }
+                  },
+                  "layer": {"const": "RULE"}
+                },
+                "required": ["phase_contexts", "clause_failures"]
+              },
+              "interrupt": {
+                "properties": {"disposition": {"const": "CANCEL_AFFECTED"}},
+                "required": ["disposition"]
+              },
+              "payload": {"properties": {"requested_level": {"enum": ["SLOW", "SOFT_HOLD"]}}},
+              "protection_ref": {"$ref": "common.schema.json#/$defs/Id"}
+            },
+            "required": ["detection", "interrupt", "protection_ref"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "interrupt": {
+                "properties": {"reason_code": {"const": "monitor/clause_coverage_lost"}},
+                "required": ["reason_code"]
+              }
+            },
+            "required": ["interrupt"]
+          },
+          "then": {
+            "properties": {
+              "detection": {
+                "properties": {
+                  "phase_contexts": {"minItems": 1},
+                  "clause_failures": {
+                    "minItems": 1,
+                    "items": {"properties": {"failure": {"enum": ["LOST"]}}, "required": ["failure"]}
+                  },
+                  "layer": {"const": "RULE"}
+                },
+                "required": ["phase_contexts", "clause_failures"]
+              },
+              "interrupt": {
+                "properties": {"disposition": {"const": "CANCEL_AFFECTED"}},
+                "required": ["disposition"]
+              },
+              "payload": {"properties": {"requested_level": {"enum": ["SLOW", "SOFT_HOLD"]}}},
+              "protection_ref": {"$ref": "common.schema.json#/$defs/Id"}
+            },
+            "required": ["detection", "interrupt", "protection_ref"]
+          }
+        },
+        {
+          "if": {"properties": {"payload": {"required": ["requested_level"]}}, "required": ["payload"]},
+          "then": {"required": ["protection_ref"]}
+        },
+        {
+          "if": {
+            "allOf": [
+              {"properties": {"payload": {"required": ["requested_level"]}}, "required": ["payload"]},
+              {
+                "properties": {
+                  "detection": {
+                    "properties": {"layer": {"const": "RULE_WITH_SEMANTIC_EVIDENCE"}},
+                    "required": ["layer"]
+                  }
+                },
+                "required": ["detection"]
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "properties": {"requested_level": {"enum": ["SLOW", "SOFT_HOLD"]}},
+                "required": ["requested_level"]
+              }
+            },
+            "required": ["payload"]
+          }
+        }
+      ],
+      "type": "object",
+      "properties": {
+        "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
+        "event_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "producer": {"$ref": "common.schema.json#/$defs/Producer"},
+        "kind": {"$ref": "common.schema.json#/$defs/ReasonCode"},
+        "domain": {"enum": ["USER", "BODY", "WORLD", "EXECUTION"]},
+        "observed_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+        "scope": {"$ref": "common.schema.json#/$defs/Scope"},
+        "priority": {"enum": ["INFO", "URGENT", "SAFETY"]},
+        "evidence_refs": {
+          "type": "array",
+          "items": {"$ref": "common.schema.json#/$defs/Id"},
+          "uniqueItems": true
+        },
+        "payload": {"$ref": "common.schema.json#/$defs/DataMap"},
+        "protection_ref": {"$ref": "common.schema.json#/$defs/Id"},
+        "detection": {"$ref": "common.schema.json#/$defs/DetectionContext"},
+        "interrupt": {
+          "type": "object",
+          "properties": {
+            "reason_code": {"$ref": "common.schema.json#/$defs/ReasonCode"},
+            "disposition": {"enum": ["REEVALUATE", "CANCEL_AFFECTED"]},
+            "affected_execution_ids": {
+              "type": "array",
+              "items": {"$ref": "common.schema.json#/$defs/Id"},
+              "uniqueItems": true
+            },
+            "goal_revision_hint": {"type": "integer", "minimum": 0}
+          },
+          "required": ["reason_code", "disposition", "affected_execution_ids"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "protocol_version",
+        "event_id",
+        "producer",
+        "kind",
+        "domain",
+        "observed_at",
+        "scope",
+        "priority",
+        "evidence_refs",
+        "payload", "interrupt", "detection"
+      ],
+      "additionalProperties": false
+    },
+    "ProtectionReceipt": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
+        "protection_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "producer": {"$ref": "common.schema.json#/$defs/Producer"},
+        "event_ref": {"$ref": "common.schema.json#/$defs/Id"},
+        "level": {"enum": ["SLOW", "SOFT_HOLD", "STOP_LATCHED"]},
+        "scope": {
+          "$ref": "common.schema.json#/$defs/Scope",
+          "properties": {"resource_ids": {"minItems": 1}}
+        },
+        "applied_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
+        "protection_epoch": {"type": "integer", "minimum": 0}
+      },
+      "required": [
+        "protocol_version",
+        "protection_id",
+        "producer",
+        "event_ref",
+        "level",
+        "scope",
+        "applied_at",
+        "protection_epoch"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

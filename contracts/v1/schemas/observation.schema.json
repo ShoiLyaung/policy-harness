@@ -1,0 +1,6 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "observation.schema.json",
+  "$ref": "common.schema.json#/$defs/Observation",
+  "required": ["protocol_version"]
+}
