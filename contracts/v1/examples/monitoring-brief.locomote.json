@@ -35,7 +35,7 @@
       "clause_id": "motion_envelope",
       "kind_id": "generic/motion_envelope@1",
       "resource_ids": ["L"],
-      "arguments": {"envelope_policy_ref": "sim.walk.corridor@1"},
+      "arguments": {"envelope_policy_ref": "simulation_only.walk.corridor@1"},
       "evidence_selectors": ["sim.walk.body.imu", "sim.walk.head.depth"],
       "required": true,
       "applicability": "phase.active",
@@ -85,5 +85,5 @@
       "applicability": "phase.active"
     }
   ],
-  "content_digest": "sha256:cf80c9b454a05a43f08219f23e2fdd3eac8dba73151cc54221f9ede4562f1559"
+  "content_digest": "sha256:2fbe700e0753ab3ee7d6ef4a1b4d1e97a5a9c4f7398fa626228fc719f92c9113"
 }

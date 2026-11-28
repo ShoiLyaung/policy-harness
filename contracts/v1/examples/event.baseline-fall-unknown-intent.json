@@ -12,10 +12,22 @@
   "protection_ref": "protect.baseline-fall-unknown-intent",
   "detection": {
     "layer": "RULE",
-    "rule_ref": "rule.baseline-fall-unknown-intent@1",
+    "rule_ref": "baseline/fall@1",
     "finding_refs": [],
     "intent_status": "UNKNOWN",
-    "phase_contexts": [],
+    "phase_contexts": [
+      {
+        "brief_id": "brief.walk",
+        "clause_ids": [],
+        "task_id": "task.walk",
+        "goal_revision": 1,
+        "plan_node_id": "node.walk",
+        "attempt": 1,
+        "invocation_id": "inv.walk",
+        "evaluated_protection_epoch": 3,
+        "execution_id": "exec.walk"
+      }
+    ],
     "clause_failures": [],
     "unknown_reason": "lease.expired"
   },

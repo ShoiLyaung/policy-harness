@@ -29,13 +29,16 @@
                     "properties": {
                       "intent_status": {"const": "UNKNOWN"},
                       "layer": {"const": "RULE"},
-                      "rule_ref": {"$ref": "common.schema.json#/$defs/Id"},
+                      "rule_ref": {"$ref": "common.schema.json#/$defs/Id", "pattern": "^baseline/[a-z][a-z0-9_]*@[1-9][0-9]*$"},
                       "phase_contexts": {"maxItems": 0},
                       "clause_failures": {"maxItems": 0}
                     },
                     "required": ["intent_status", "layer", "rule_ref", "phase_contexts", "clause_failures"]
                   },
-                  "scope": {"properties": {"resource_ids": {"minItems": 1}}, "required": ["resource_ids"]},
+                  "scope": {
+                    "properties": {"resource_ids": {"minItems": 1}, "execution_ids": {"maxItems": 0}},
+                    "required": ["resource_ids"]
+                  },
                   "protection_ref": {"$ref": "common.schema.json#/$defs/Id"}
                 },
                 "required": ["detection", "scope", "protection_ref"]

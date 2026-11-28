@@ -8,6 +8,15 @@
     "owner": {"$ref": "common.schema.json#/$defs/Id"},
     "argument_schema_ref": {"$ref": "common.schema.json#/$defs/Id"},
     "composition_operator": {"enum": ["INTERSECTION", "UNION_FORBIDDEN", "CONJUNCTION"]},
+    "evaluator_ref": {
+      "type": "object",
+      "properties": {
+        "revision": {"$ref": "common.schema.json#/$defs/Id"},
+        "digest": {"$ref": "common.schema.json#/$defs/Digest"}
+      },
+      "required": ["revision", "digest"],
+      "additionalProperties": false
+    },
     "evaluator_layers": {"type": "array", "items": {"enum": ["RULE", "SEMANTIC"]}, "uniqueItems": true, "minItems": 1},
     "maximum_level": {"enum": ["SLOW", "SOFT_HOLD", "STOP_LATCHED"]},
     "approval_requirements": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/Id"}, "uniqueItems": true},
@@ -24,6 +33,7 @@
     "owner",
     "argument_schema_ref",
     "composition_operator",
+    "evaluator_ref",
     "evaluator_layers",
     "maximum_level",
     "approval_requirements",

@@ -219,7 +219,9 @@ PlanNode {
 
 Inbox 按消息类型分流。观测引用进入 Context，供 Verifier 与 Planner 取证。连续流照常处理；离散派生观测与 Event 共用发布者持久游标，先入原始话语再处理引用它的中断。回放缺口沿用 `resync_checkpoint`。每段话语保留认证状态，是否成为任务输入由 S2 按身份和授权决定；追加目标修订只封住受影响分支。
 
-Event 一律进入中断处理。引用已结束阶段或旧目标的部分仅保留历史，仍须核对当前实际保护。受影响集合取已知执行 ID 与 phase_contexts 解析结果之并集。按 invocation_id 查本地 attempt，句柄缺失用 D8 向 S1 只读查询；未受理则撤下 outbox 并封住 attempt；未决保持隔离直至对账。无调用的屏障以 (task_id, plan_node_id, attempt) 封住节点及依赖分支。对于执行与阶段均不可定位的基线事件，先核验已登记的基线 rule_ref、UNKNOWN 意图、RULE 层、空失败列表、保护引用和非空资源范围。立即封住同身体上资源重叠的 outbox，待 S0 回执后按实际范围核对当前所有者、执行与授权。按 (brief_id, clause_id) 唯一关联阶段上下文中的失败子句，再定位 attempt 与重试计数。保护请求对应 CANCEL_AFFECTED，纯复核为 REEVALUATE。
+Event 一律进入中断处理。先按检测层、基线 rule_ref 及意图状态分流：对于 RULE 命中的确定性基线且 intent_status=UNKNOWN，phase_contexts 仅供归因。只要 Monitor 持有该身体的本地阶段记录（含保留期内已到期的记录），就必须携带上下文。只有无记录且无已知执行时才可使用双空例外，还须核对已登记的基线规则、空失败列表、保护引用及非空资源范围。无论有无上下文，S2 均先冻结该身体的待派队列，直到获得 S0 独立保护回执；以回执实际资源及当前所有权选择受影响的执行和 outbox 项，实施 CANCEL_AFFECTED 并解封已核实无冲突的分支。历史引用不能单独触发取消。
+
+其他中断按通用规则处理：引用已结束阶段或旧目标的部分仅保留历史，仍须核对当前实际保护。受影响集合取 affected_execution_ids 与 phase_contexts 解析结果之并集。按 invocation_id 查本地 attempt，句柄缺失用 D8 向 S1 只读查询；未受理则撤下 outbox 并封住 attempt；未决保持隔离直至对账。无调用的屏障以 (task_id, plan_node_id, attempt) 封住节点及依赖分支。按 (brief_id, clause_id) 唯一关联阶段上下文中的失败子句，再定位 attempt 与重试计数。保护请求对应 CANCEL_AFFECTED，纯复核为 REEVALUATE。
 
 收到 `monitor/required_clause_unarmed` 后，按缺失流的新鲜证据、变更的能力／参数或子句集决定重规划。只有 GRACE_EXPIRED 可按批准的 `rearm_retry_policy_ref` 同条件有界重试；按 (task_id, plan_node_id, kind_id, failure) 持久计数，跨 attempt 和进程重启累计。UNSUPPORTED 或 REJECTED 不作同条件重试。预算用完或无可行变化则节点 FAILED，Planner 重规划或经 Adapter 请求用户介入。重派先依 D10 对账与 S0 重新受理，再用新 attempt 和新简报。
 

@@ -118,7 +118,7 @@ Resolver 逐调用验证关系后，再用实际 `(body_id, resource_id, access)
 各嵌入字段（`parameter_schema`、`result_schema`、`action_schema`、`params_schema`）各有自己的 2020-12 解析根。片段引用只在该根内解析；跨文档引用采用 `urn:sha256:<64位摘要>#/<片段>` 或该摘要的整包根，注册时比对制品字节的 SHA-256，并离线解析传递依赖。
 注册器检查 `$ref`、`$dynamicRef`、局部 `$id` 和锚点的实际解析目标，拒绝逃出固定内容的基址、可变远程 URL、缺失包和未声明的词汇。运行时只读已验证的闭包。
 注册器审查每个空间输入、输出及动作字段；可达分支都要使用有参考系、单位的公共形状或等价强类型。允许 `{x,y}` 裸坐标或无法界定空间含义的控制卡不能登记。`schema_digest` 固定卡中的引用，再经内容摘要固定其依赖。
-`schema_digest` 为 `sha256:` 加 64 位小写十六进制。以去除 `schema_digest` 的整张能力卡为输入，对确定性 UTF-8 紧凑 JSON 计算 SHA-256。跨语言规范化采用 RFC 8785 的成员排序、数值及字符串序列化；示例卡的数值均为小整数。[RFC 8785](https://www.rfc-editor.org/rfc/rfc8785)
+`schema_digest` 为 `sha256:` 加 64 位小写十六进制。计算与核验均须保留收到的全部原始字段和值（含未知字段和扩展），仅移除 `schema_digest` 自身。以该完整卡片为输入，对确定性 UTF-8 紧凑 JSON 计算 SHA-256。跨语言规范化采用 RFC 8785 的成员排序、数值及字符串序列化；示例卡的数值均为小整数。[RFC 8785](https://www.rfc-editor.org/rfc/rfc8785)
 
 ### SemanticSpec
 
@@ -280,9 +280,11 @@ S2 把当前阶段的最少意图推给 Monitor。该通道不可靠、无拥塞
 |---|---|
 | [阶段简报](../contracts/v1/schemas/monitoring-brief.schema.json) | 由 S2 身份和写者代际签发。`phase` 固定本体修订、任务、目标修订、节点、attempt、阶段、可选调用以及实际资源和访问方式。首次签发可没有执行句柄。 |
 | [结束或撤销](../contracts/v1/schemas/brief-control.schema.json) | `END` / `REVOKE` 各发送一次并停刷。绑定原简报、作用域、摘要及更新的命令序号。丢失时由租约和本地控制状态兜底。 |
-| [种类登记](../contracts/v1/schemas/clause-kind.schema.json)与[参数定义](../contracts/v1/schemas/monitoring-clause-kinds.schema.json) | 部署时在两端装入同版离线种类、参数 schema、评估器闭包、比较算子、批准与最大级别。六类覆盖身份、运动、平衡、接触力、人员工作区及持续时间。显式登记的 `x-<provider>/<name>@<major>` 可扩展，运行时不协商。 |
+| [种类登记](../contracts/v1/schemas/clause-kind.schema.json)与[参数定义](../contracts/v1/schemas/monitoring-clause-kinds.schema.json) | 两端加载同一登记表修订；每个 kind_id 以必填 evaluator_ref 绑定不可变的评估器 revision 与 digest。部署时核验离线评估器制品摘要及闭包，同时固定参数 schema、比较算子、批准与最大级别。六类覆盖身份、运动、平衡、接触力、人员工作区及持续时间。显式登记的 `x-<provider>/<name>@<major>` 可扩展，运行时不协商。 |
 | [观测流与样本头](../contracts/v1/schemas/observation-stream.schema.json) | 本体流按 `sensor_ref` 读取固定版本的测量方法、通道、标定、验证状态及速率；非本体流标明来源和上游。未实测的 latency 记 UNSPECIFIED；实测须给两端点、时钟域、统计量、工况和来源。附加元数据须与引用的固定传感器修订一致。样本带采集时钟、质量、序号、有效／饱和位及观测或控制记录引用。 |
 | [语义发现](../contracts/v1/schemas/semantic-finding.schema.json) | 检测器及修订、物理范围、实体、采集窗口、有效期、证据、置信度量表和阶段依据。交给规则层审核。描述世界的发现可另以派生观测发布。 |
+
+运动包络登记示例使用声明式仿真评估器；示例制品为 RFC 8785 规范化后的 JSON 对象 `{"inputs":["base_domain","clause_domain"],"operator":"INTERSECTION","output":"effective_domain"}`，evaluator_ref.digest 固定其 UTF-8 字节。实际部署须固定所加载的完整评估器制品。
 
 摘要采用能力卡相同的 RFC 8785 与 SHA-256 算法。对整份简报剔除 `content_digest`、`sent_at`、`valid_until`、`phase.execution_id` 和每次投递的 `producer.sequence` 后计算。逻辑发布者及其首次冻结的 boot_id 随快照保存。刷新沿用原 `brief_id`、摘要、签发时刻和 `command_seq`，只更新投递序号、发送时刻和租约，受理后可补一次执行句柄。乱序刷新不能缩短租约、清空或改写已知句柄。跨域时间必须有误差界，过期包不能延长租约。
 
@@ -290,7 +292,18 @@ S2 的 attempt 经 FROZEN → BRIEF_SENT → DISPATCHED → RECONCILING → CLOS
 
 每个阶段作用域独立保留写者代际、命令序号及结束高水位；任务修订只封住受影响分支。先核对身份、作用域、序号、epoch 和租约，再处理重复。先到的撤销封住迟到首发。摘要冲突保留先到且仍有效的内容。受信且属于当前阶段的必需子句冲突按未布防处理。非法或过时的报文不得给其他阶段施加动作。END、REVOKE、SUPERSEDED、被本阶段占用后已释放、保护 epoch 越过或 FENCED 均进入终态 ENDED，后续刷新不得复活。
 
-租约到期仅移除本阶段子句，本作用域返回 BASELINE，intent_status 为 UNKNOWN，已施加保护继续有效。保留本 attempt 的标识、摘要、高水位、执行句柄与各子句的宽限起点及消耗记录。重新收到经过认证、当前有效的同一快照时，逐项匹配 brief_id、content_digest、作用域、写者代际、命令序号和保护 epoch，并核对无本地释放证据或其他终止围栏。通过后重新进入 VALIDATING，按当前证据安装可布防的子句；宽限沿用原截止，已耗尽时不能重新计时。Monitor 重启换 boot_id，立即运行基线，第一份有效快照重建高水位；迟到包仍受 epoch 与租约限制。重启到首次有效刷新之间意图未知。S2 恢复持久快照和原截止，先按 D8 对账，继续刷新存活阶段或结束旧阶段。
+租约到期时撤下该阶段子句并回到 BASELINE，意图记 UNKNOWN。未收到刷新期间，仅覆盖空窗本身保持静默；独立基线危险照常保护并发中断。到期记录保留阶段身份、原签发时刻、执行句柄、各子句是否曾 ARMED 及原宽限截止。保留期内收到有效续租，须复核身份、同一 brief_id 与 content_digest、作用域、写者代际、命令序号、租约、保护 epoch 及无释放或终止围栏，才重新评估。
+
+| 重装判定（从上往下，取首个匹配项） | 处置 |
+|---|---|
+| 必需子句从未 ARMED，且原宽限已届满 | 即使输入已恢复，也立即判 GRACE_EXPIRED；先按 on_coverage_loss 收紧，再发 monitor/required_clause_unarmed（CANCEL_AFFECTED）。 |
+| 当前证据合格 | 布防并检查当前状态。 |
+| 曾 ARMED，现缺少所需输入 | 判 LOST。必需子句先按 on_coverage_loss 收紧，再发 monitor/clause_coverage_lost（CANCEL_AFFECTED）。 |
+| 必需子句仍待输入，原宽限尚未届满 | 继续按原截止等待。 |
+
+可选子句失效仅记本地。到期记录保留期由部署的 expired_record_retention_policy_ref 决定。回收时按身体、签发权威及可比较的签发时钟域，原子推进单调回收水位并删除记录；新水位严格晚于本批回收记录的 issued_at。水位只在本次 Monitor 启动内有效，重启时随本地记录一起清空。每次接收简报时检查：本地无匹配记录且 issued_at 早于该域水位，一律丢弃，即使 sent_at 和租约都是新的。仍有匹配记录的其他阶段独立处理。在当前启动内，被回收的存活阶段只能保持基线；回收一个较晚签发的阶段，也可能使同域内更早签发、Monitor 从未收到的存活阶段落在水位之前。重启后，任何仍存活的阶段（含前次启动已回收或被水位挡住的阶段）均可凭合格的新鲜刷新按首发安装，以新的本地布防历史计宽限。
+
+Monitor 重启时不持久化 END／REVOKE 等阶段终止围栏。更换 boot_id，在本地时钟记下启动时刻并立即运行基线。启动围栏仅检查 MonitoringBrief 的首发和刷新。认证后将该次简报的 sent_at 映射到本地时钟；早于“启动时刻减部署 clock_error_policy_ref 给出的跨域误差上界”即丢弃。无法建立有界时钟映射时不安装。END／REVOKE 不经过启动时间比较；认证后按 brief_id、作用域、摘要和 command_seq 裁决，每条控制报文只能结束其绑定的阶段。对于简报，启动围栏检查 sent_at，回收水位检查冻结的 issued_at。通过两者后仍须校验租约、代际及本地释放证据。S2 在重启后的周期刷新带新的 sent_at，可按本次启动的记录和水位恢复仍有效的意图。误差带内的重启前迟到包仍可能通过；撤销丢失且无其他围栏时旧意图最多存活至其有效租约到期。S2 自身重启则先按 D8 对账，恢复存活阶段刷新，对已结束阶段发送 END。
 
 已批准 profile 的允许域为 B，各适用子句贡献 C，原子生效域取交集。上限取小、下限取大、禁选取并、允许范围和方向取交、证据要求取合取。单位或坐标不可比、空交集均是冲突。在途替换须证明是前任子集，失败保留前任。任务实质变化须关闭旧阶段、对账、新阶段重新准入。简报不能切换 profile、选择任意动作级别或解除保护。
 
@@ -309,7 +322,7 @@ S2 的 attempt 经 FROZEN → BRIEF_SENT → DISPATCHED → RECONCILING → CLOS
 
 ### 5.2 能力声明、宽限与失败归因
 
-仅实现 core-execution 的对端按所协商的核心形状交换卡片；没有监测声明的原卡照常使用。启用阶段简报的 S2 按本地登记校验所有必需槽位；它不以 Monitor 的在线或布防状态作为准入条件。
+仅实现 core-execution 的 S2 仍核验完整卡片的摘要，不得先剥除未知字段。无法处理某卡的必需语义时不选用该卡。此类 S2 不发送简报，其阶段只有 Monitor 基线保护，S0 的本地保护照常运行。启用阶段简报的 S2 按本地登记校验所有必需槽位；它不以 Monitor 的在线或布防状态作为准入条件。
 
 `monitoring_requirements.needs[]` 与 `semantics` 并列，随整张卡冻结。每个 slot 声明种类、资源角色、证据角色、参数绑定及必需性。绑定的 argument 是该种类参数字段；PARAM 取已验证参数，TARGET 按参数的实体 ID 在 targets 中唯一匹配；FORBIDDEN_TARGETS 取显式排除列表。RESOURCE 按角色解绑定，OBSERVATION 解析观测引用，BODY_POLICY 取本体或批准包络，INVOCATION 取冻结的时限／安全字段，CONSTANT 取卡内类型化常量。ONE 必须唯一，MANY 保留列表形状。证据角色解析到本体资源或调用切片，再按卡内信息选择器选取实流。逐项校验种类、类型、基数、授权策略及实际资源，缺失排除列表不得补作空集。模型不能填写阈值。可展开能力由叶节点声明；封装能力覆盖整个外部调用，私有子阶段不能成为外部时序假设。
 
@@ -348,7 +361,9 @@ Monitor → S2 只有观测数据和必带 interrupt 的 Event。连续传感流
 
 Event.detection 区分 RULE、SEMANTIC、RULE_WITH_SEMANTIC_EVIDENCE，列出规则、发现、语义置信度、实际阶段依据、评估时的保护代际与逐子句失败。嵌套 interrupt 继承该上下文。意图缺失、过期或未知时记 UNKNOWN，并行分支证据不齐记 PARTIAL。逐项以 (brief_id, clause_id) 归属失败：每对必须唯一命中 phase_contexts 中该简报的具名子句，并与冻结快照一致。仅填刷新已确认的执行 ID。阶段中断的执行列表为空时，按非空上下文中的 invocation_id 或 (task_id, plan_node_id, attempt) 定位。
 
-唯一的双空例外是无可定位阶段的本体基线保护。此时 intent_status=UNKNOWN、layer=RULE、clause_failures 为空、rule_ref 须属于该部署已登记的基线规则，且有 protection_ref 和非空 scope.resource_ids。两种必需子句失败中断必须定位阶段。S2 立即按身体和实际资源交集封住待派 outbox；取得 S0 独立保护回执后，按其实际作用域与当前所有者、执行和授权对账。
+执行与阶段均为空的例外仅适用于该身体无任何本地阶段记录的基线保护。仍持有记录时，即使已到期退回 BASELINE 但尚在保留期，也必须用 phase_contexts 定位；意图未知时写 UNKNOWN，历史上下文不恢复子句。双空事件须满足 UNKNOWN、RULE、无失败子句、有关联保护及非空资源，rule_ref 须解析为部署登记的 `baseline/<name>@<major>` 基线规则。两种必需子句失败中断均须定位阶段。
+
+S2 优先处理确定性基线规则命中且 intent_status=UNKNOWN 的 Event，无论是否带阶段或执行引用。phase_contexts 仅供归因，Event.scope 表示检测范围。立即冻结该身体的待派队列直到取得 S0 保护回执；随后按 ProtectionReceipt.scope 的实际资源及当前所有权识别受影响的执行和 outbox 项，取消或封住受影响工作，解封已核实无冲突的分支。该分支不使用 affected_execution_ids 与 phase_contexts 的通用并集决定取消对象。
 
 规则层对批准的确定性证据直接请求 S0。语义层只给有时限的世界发现；规则层检查种类、检测器修订、作用域、证据来源、时钟、新鲜度、适用意图及本地准入策略。SLOW 要求白名单、达到入口置信度、不同新采样持续或独立几何佐证、运动正在进行且响应有界。SOFT_HOLD 还要独立正向确认且能安全保持，纯视觉溢出／变形只有在批准策略逐项允许时才可用不同新样本持续一致替代。单图重复推理只算一次。语义分数不能触发 STOP_LATCHED 或解除保护。语义失效只记本地；失去必需覆盖按上表处理。
 
