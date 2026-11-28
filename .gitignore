@@ -17,3 +17,6 @@ dist/
 
 # Adapter dependencies
 node_modules/
+
+# Local planning notes (not versioned)
+.claude/plan/
