@@ -1,0 +1,19 @@
+{
+  "protocol_version": "1.0.0",
+  "request_id": "mode.hold.01",
+  "idempotency_key": "mode.keep.01",
+  "requester": "harness.local",
+  "body_ref": {"body_id": "g1-inspire", "profile_revision": "3"},
+  "scope": ["RA"],
+  "mode": "HOLD",
+  "profile_id": "arm.hold",
+  "bounded_params": {},
+  "apply_within_ms": 100,
+  "duration_ms": 500,
+  "expected_protection_epoch": 4,
+  "reason_code": "coord/wait",
+  "related_execution_id": "exec.r1.01",
+  "event_ref": "event.correction.01",
+  "issued_at": {"t": 1300000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "start_deadline": {"t": 1400000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1}
+}
