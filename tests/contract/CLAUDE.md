@@ -14,6 +14,12 @@
 # 在 policy-harness 根目录，已激活装有 requirements-dev.txt 的虚拟环境
 python3 -m pytest tests/contract
 
+# 同时检查 Core 与契约时，在子仓根目录执行
+python3 -m pip install -e 'packages/harness-core[dev]'
+python3 -m ruff check packages/harness-core/src tests/unit
+python3 -m mypy packages/harness-core/src
+PH_REQUIRE_SCENARIOS=1 python3 -m pytest -rs
+
 # 在总仓根目录
 python3 -m pytest policy-harness/tests/contract
 python3 tools/checks/run_all.py   # 先跑本套件，再跑总仓交叉检查
@@ -21,7 +27,7 @@ python3 tools/checks/run_all.py   # 先跑本套件，再跑总仓交叉检查
 
 - 所有测试用 `Path(__file__).resolve().parents[2]` 定位仓库根，与当前工作目录无关。
 - `test_monitoring.py` 通过 `shutil.which("node")` 调用 [digest.cjs](digest.cjs)；PATH 上没有 `node` 时直接断言失败。
-- 无 `conftest.py`、`pytest.ini` 或 `__init__.py`。`test_force_evidence.py` 依赖 pytest 默认导入模式把本目录加入 `sys.path`，从而导入 [evidence_rules.py](evidence_rules.py)。
+- [根工具配置](../../pyproject.toml) 从 `tests/` 收集测试，保留默认 prepend 导入模式。本目录无 `conftest.py` 或 `__init__.py`；实现测试与 fixtures 位于同级 `unit/`。`test_force_evidence.py` 依赖 pytest 默认导入模式把本目录加入 `sys.path`，从而导入 [evidence_rules.py](evidence_rules.py)。
 
 ## 测试清单
 

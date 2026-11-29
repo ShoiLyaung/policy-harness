@@ -15,15 +15,24 @@ S2 中与宿主无关的核心，Python 导入名 `policy_harness`，采用 src 
 
 ## 当前状态
 
-骨架阶段。仅有空文件 [src/policy_harness/__init__.py](src/policy_harness/__init__.py)。
-尚无 `pyproject.toml`、依赖声明、入口脚本、配置或单元测试。
+M0 提供可安装的类型化 Python 包、时钟与 ID 源、RFC 8785 摘要、契约注册表，以及带进程内传输端口的 S1 客户端。任务调度属于 M1。
 
 ## 入口与启动
 
-暂无可运行入口。补充打包配置时，建议在本目录新增 `pyproject.toml`（src 布局），并在仓库根的虚拟环境中以可编辑模式安装。
+在子仓根目录安装并验证：
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m pip install -e 'packages/harness-core[dev]'
+python -m ruff check packages/harness-core/src tests/unit
+python -m mypy packages/harness-core/src
+PH_REQUIRE_SCENARIOS=1 python -m pytest -rs
+```
+
+用 `ContractRegistry.load()` 装载 v1，再向 `CoreExecutionClient` 注入 `Operations(registry)` 和实现 `S1Transport` 的端口。显式契约路径优先，其次是 `PH_CONTRACTS_DIR`，最后从包文件向上查找源码仓。
 根 `.gitignore` 已预留 `/configs/local.json`（本地配置）和 `/outputs/`（运行产物）。
 
-## 对外接口（设计约定，尚未实现）
+## 面向宿主的规划接口与现有 S1 客户端
 
 面向宿主 Adapter 的 Core 操作：
 
@@ -38,11 +47,11 @@ S2 中与宿主无关的核心，Python 导入名 `policy_harness`，采用 src 
 
 ## 关键依赖与配置
 
-尚未声明任何运行依赖。契约测试的开发依赖在根目录 `requirements-dev.txt`，与本包无关。
+[包配置](pyproject.toml) 声明运行依赖与 dev extra。独立契约测试依赖由根目录的 `requirements-dev.txt` 管理。
 
 ## 数据模型
 
-- 公共报文对象以 `contracts/v1/schemas/` 为唯一来源，入口是 [common.schema.json](../../contracts/v1/schemas/common.schema.json)。建议实现直接加载该目录，不在包内复制或改写 Schema。
+- 公共报文对象以 `contracts/v1/schemas/` 为唯一来源，入口是 [common.schema.json](../../contracts/v1/schemas/common.schema.json)。运行时离线加载该目录。
 - 内部图状态 `GraphState`（`task_id`、`goal_revision`、`plan_dag`、`bindings`、`attempts`、`active_briefs`、`rearm_retry`、`leases_view`、`pending_interrupts`、`producer_cursors`、`resync_checkpoints`、`verifications`、`budgets`）与计划节点 `PlanNode` 的定义见设计文档第 3、4 节。
 - 生命周期（Admission、Execution、Cancel、Fault、S2 view、Effect、Mode）见 [协议 v1](../../docs/protocol-v1.md) 第 7 节。
 
@@ -58,7 +67,7 @@ S2 中与宿主无关的核心，Python 导入名 `policy_harness`，采用 src 
 
 ## 测试与质量
 
-本包尚无单元测试。`tests/contract/` 只验证公共契约，不覆盖实现；总仓 README 明确 Python 实现测试不能代替公共契约测试。
+根配置收集 `tests/unit/` 与 `tests/contract/`。实现测试覆盖出站校验、响应关联、传输失败分类、摘要与时间边界；Node.js 用于独立核验摘要。
 可参考 [契约测试模块](../../tests/contract/CLAUDE.md) 中已有的跨对象联结逻辑（例如账本 join、截止比较）编写实现层测试。
 
 ## 常见问题 (FAQ)

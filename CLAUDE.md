@@ -13,7 +13,7 @@ S2 的调度、证据提交与恢复边界见 [Harness Core 设计](docs/harness
 ## 验证
 
 在本仓使用独立虚拟环境安装 `requirements-dev.txt`。摘要测试还需要 Node.js。
-在本仓运行 `python3 -m pytest tests/contract`。
+安装本包的 dev extra 后，在本仓运行 `PH_REQUIRE_SCENARIOS=1 python3 -m pytest -rs` 检查契约与实现。
 在总仓运行 `python3 tools/checks/run_all.py`，一并验证目录投影、用例、链接与契约。
 
 模型选择和调用预算遵循 `~/.claude/rules/model-budget.md`。
@@ -26,12 +26,12 @@ S2 的调度、证据提交与恢复边界见 [Harness Core 设计](docs/harness
 
 Policy Harness 是三层架构中 System 2（S2）的实现仓。S2 由宿主 Adapter、Harness Core 和可替换的基础模型组成：Core 理解意图、规划分解、委派子任务、验证物理效果并决定恢复；S1 策略服务在受理范围内执行局部策略；S0 管理本地实时控制与写权限；外部 Monitor 提供观测并在需要复核时发出中断。系统边界以总仓 [README](../README.md) 为准。
 
-本仓目前的实际内容是 Policy Interface Protocol v1 的公共契约及其契约测试：
+本仓发布 Policy Interface Protocol v1 的公共契约，并提供独立契约测试与 Harness Core 的 M0 工程底座。
 
 - `contracts/v1/`：18 个 JSON Schema 2020-12 对象定义、28 个协议示例，以及 `core-execution` 的 OpenAPI 3.1 绑定（`1.0.0-alpha`，报文 `protocol_version: 1.0.0`）。
 - `tests/contract/`：pytest 契约套件，验证 Schema、示例与 HTTP 绑定自洽，并检查 Schema 无法表达的跨对象联结。
 - `docs/`：协议 v1 草案与 Harness Core 设计。
-- `packages/harness-core/` 与 `adapters/` 仍是骨架或占位，尚无实现代码。
+- `packages/harness-core/` 提供离线契约校验、摘要、时钟与进程内 S1 客户端；`tests/unit/` 覆盖这些实现。宿主 Adapter 仍为占位。
 
 ## 架构总览
 
@@ -89,7 +89,7 @@ graph TD
 
 | 路径 | 类型 | 语言与格式 | 职责 | 状态 | 文档 |
 |---|---|---|---|---|---|
-| `packages/harness-core/` | 实现包 | Python，src 布局，包名 `policy_harness` | S2 Harness Core | 骨架：仅空 `__init__.py`，无 `pyproject.toml` | [harness-core](packages/harness-core/CLAUDE.md) |
+| `packages/harness-core/` | 实现包 | Python，src 布局，包名 `policy_harness` | S2 Harness Core | M0 已实现六项操作的校验与传输端口 | [harness-core](packages/harness-core/CLAUDE.md) |
 | `adapters/codex-mcp/`、`adapters/dsh-plugin/` | 宿主 Adapter | 未定，可按宿主独立选择 | 宿主请求到 Core API 的映射 | 占位，仅 `.gitkeep` | [adapters](adapters/CLAUDE.md) |
 | `contracts/v1/schemas/` | 公共契约 | JSON Schema 2020-12 | 18 个对象定义，分组见下表 | 受总仓登记约束：不在本仓直接修改，也不新建文件 | [common.schema.json](contracts/v1/schemas/common.schema.json) |
 | `contracts/v1/examples/` | 公共契约 | JSON | 28 个两端共用的协议示例，命名为 `<schema>.<场景>.json` | 同上 | [execution.running.json](contracts/v1/examples/execution.running.json) |
@@ -117,20 +117,24 @@ python3 -m venv .venv            # .venv*/ 已被 .gitignore 忽略
 . .venv/bin/activate
 python3 -m pip install -r requirements-dev.txt
 node --version                   # 摘要测试要求 PATH 上有 node
-python3 -m pytest tests/contract
+python3 -m pip install -e 'packages/harness-core[dev]'
+python3 -m ruff check packages/harness-core/src tests/unit
+python3 -m mypy packages/harness-core/src
+PH_REQUIRE_SCENARIOS=1 python3 -m pytest -rs
+git diff --check && git diff --cached --check
 ```
 
 - 依赖见 [requirements-dev.txt](requirements-dev.txt)。`openapi-spec-validator` 固定为 0.7.1，更新版本会在递归的 `DataValue` Schema 上无限递归。
 - 在总仓运行 [run_all.py](../tools/checks/run_all.py)（依赖总仓的 `tools/checks/requirements.txt`，说明见 [总仓检查说明](../tools/checks/README.md)）：先跑本仓契约套件，再跑 catalog、force_catalog、force_evidence、design、scenarios 五项检查，最后对三个仓库执行 `git diff --check`（含暂存区）。
-- 本仓没有 `pyproject.toml`、lint/format 配置或 CI 配置；本地缓存显示曾用 CPython 3.13 与 pytest 9.1.1 运行。测试使用 `zip(..., strict=True)`，需要 Python 3.10 及以上。
+- 包构建和开发依赖见 [包配置](packages/harness-core/pyproject.toml)。[根配置](pyproject.toml) 指定 pytest 收集范围、Ruff 范围与源码严格类型检查；pytest 使用默认导入模式。
 - [.gitignore](.gitignore) 预留 `/configs/local.json`（本地配置）与 `/outputs/`（运行产物），并忽略 `.claude/plan/`。
 
 ## 测试策略
 
-- 契约测试是本仓唯一的测试层，细节见 [契约测试模块](tests/contract/CLAUDE.md)。
+- 公共契约套件独立运行，细节见 [契约测试模块](tests/contract/CLAUDE.md)。
 - Schema 负责单对象形状；按 ID 的唯一性、集合相等、账本联结、摘要与签名、时钟比较等由测试代码以“独立消费方”方式实现，并配大量变异负例。
 - 能力卡与阶段简报的摘要采用 RFC 8785 + SHA-256，由 Node 脚本 [digest.cjs](tests/contract/digest.cjs) 规范化；`test_execution.py` 另用 Python 的排序紧凑 JSON 交叉核对能力卡摘要。
-- Harness Core 实现层尚无单元测试。总仓 README 明确，Python 实现测试不能代替公共契约测试。
+- `tests/unit/` 单独测试实现。状态码矩阵对六个操作检查空错误映射与全部不可重投映射。
 
 总仓检查与本仓测试对文件的额外约束：
 
@@ -161,8 +165,8 @@ python3 -m pytest tests/contract
 
 ## 扫描覆盖与缺口
 
-- 已跟踪文件 71 个。全文或主要段落已读 15 个；18 个 Schema 只抽取了 `$id` 与顶层 `$defs`；28 个示例、3 个旧版 fixture 与 7 个 `.gitkeep` 只记录路径。
-- 缺口：Harness Core 无实现、无打包配置、无单元测试；两个 Adapter 与顶层 `examples/` 为空；未绑定 `prediction`、`body-modes`、`monitor-events` 的 HTTP；协议遗留问题中具体 HTTP 状态码尚未固定。
+- 初始化扫描时已跟踪文件 71 个。全文或主要段落已读 15 个；18 个 Schema 只抽取了 `$id` 与顶层 `$defs`；28 个示例、3 个旧版 fixture 与 7 个 `.gitkeep` 只记录路径。
+- 缺口：Core 的持久化、执行循环与宿主 API 属后续里程碑；两个 Adapter 与顶层 `examples/` 为空；未绑定 `prediction`、`body-modes`、`monitor-events` 的 HTTP；协议遗留问题中具体 HTTP 状态码尚未固定。
 
 ## 变更记录 (Changelog)
 
