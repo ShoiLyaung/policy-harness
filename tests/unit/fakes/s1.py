@@ -19,6 +19,7 @@ class FakeS1:
         self.cancel_keys = {}
         self.next_status = "ADMITTED"
         self.auto_finish = True
+        self.stop_fault = False
         self.faults = []
         self.calls = []
         self.covered_from = {"t": 0, "clock_domain": self.s0.clock.now().clock_domain}
@@ -139,6 +140,7 @@ class FakeS1:
             doc = self.executions[req.path["id"]]
             if self.auto_finish and doc["state"] in ("RUNNING", "STOPPING"):
                 self.finish(doc)
+            doc["core_evidence"] = self.s0.evidence()
             return response(doc)
         raise AssertionError(req.op)
 
@@ -149,17 +151,31 @@ class FakeS1:
         canceled = doc["state"] == "STOPPING"
         if not canceled:
             self.world.apply(inv)
-        record, dispositions = self.s0.settle(
-            inv, eid, self.cards[inv["capability_ref"]["schema_digest"]]
-        )
+        card = deepcopy(self.cards[inv["capability_ref"]["schema_digest"]])
+        if canceled and self.world.held is None:
+            for r in card["semantics"]["state_left"]:
+                if r["role"] == "hand":
+                    r["disposition"] = "RELEASED"
+        record, dispositions = self.s0.settle(inv, eid, card)
+        fault = canceled and self.stop_fault
+        if fault:
+            record["stable"] = False
+            record["summary"] = "controller fault; unsettled arm and hand"
+            for hist, disp in zip(record["resources"], dispositions, strict=True):
+                hist["settled"] = hist["resource_id"] not in {"RA", "RH"}
+                if not hist["settled"]:
+                    for r in (hist, disp):
+                        r["disposition"] = "QUARANTINED"
+                        r.pop("maintained_token", None)
+            self.s0.records[record["record_id"]] = deepcopy(record)
         doc.update(
-            state="CANCELED" if canceled else "SUCCEEDED",
+            state="FAILED" if fault else "CANCELED" if canceled else "SUCCEEDED",
             revision=doc["revision"] + 1,
             updated_at=now,
             terminal_at=now,
             core_evidence=self.s0.evidence(),
         )
-        if canceled:
+        if canceled and not fault:
             doc["cancel"].update(state="COMPLETED", completed_at=now)
         doc["result"] = {
             "protocol_version": "1.0.0",

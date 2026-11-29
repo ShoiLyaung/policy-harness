@@ -27,5 +27,12 @@ CREATE TABLE IF NOT EXISTS admission_reads(seq INTEGER PRIMARY KEY,inv TEXT REFE
 CREATE TABLE IF NOT EXISTS read_schedule(inv TEXT PRIMARY KEY REFERENCES attempts,due INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS cancel_intents(key TEXT PRIMARY KEY,inv TEXT REFERENCES attempts,cause TEXT,
  state TEXT NOT NULL,due INTEGER NOT NULL DEFAULT 0,suppressed INTEGER DEFAULT 0, UNIQUE(inv,cause));
+CREATE TABLE IF NOT EXISTS producer_cursors(producer TEXT,boot TEXT,cursor INTEGER,PRIMARY KEY(producer,boot));
+CREATE TABLE IF NOT EXISTS inbox(producer TEXT,boot TEXT,seq INTEGER,task TEXT REFERENCES tasks,kind TEXT,payload BLOB,
+ processed INTEGER NOT NULL,PRIMARY KEY(producer,boot,seq));
+CREATE TABLE IF NOT EXISTS resync_checkpoints(task TEXT REFERENCES tasks,rev INTEGER,producer TEXT,boot TEXT,old_cursor INTEGER,
+ baseline INTEGER,processed INTEGER,high INTEGER,cause TEXT,active INTEGER NOT NULL DEFAULT 0,evidence BLOB,PRIMARY KEY(task,rev));
+CREATE TABLE IF NOT EXISTS resource_fences(body TEXT,resource TEXT,cause TEXT,inv TEXT REFERENCES attempts,PRIMARY KEY(body,resource,cause));
+CREATE TABLE IF NOT EXISTS brief_controls(inv TEXT PRIMARY KEY REFERENCES attempts,operation TEXT);
 CREATE TABLE IF NOT EXISTS id_allocations(id TEXT PRIMARY KEY);
 """

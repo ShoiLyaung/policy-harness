@@ -7,7 +7,7 @@ from .canonical import jcs_bytes
 from .context import ContextSource
 from .contracts.operations import Correlation, Valid
 from .evidence import historical_join
-from .model import Blocked, Wire, stamp, timestamp
+from .model import Blocked, Truth, Wire, stamp, timestamp
 from .plan import PlanGraph, PlanNode
 from .reconcile import Reconciler
 from .resolver import Resolver
@@ -71,7 +71,7 @@ class Executor:
     def tokens(self, task: Wire) -> dict[str, str]:
         tokens: dict[str, str] = {}
         for row in self.store.db.execute(
-            """SELECT latest FROM attempts WHERE task=? AND state='CLOSED'
+            """SELECT latest FROM attempts WHERE task=? AND state IN ('CLOSED','RECONCILED') AND latest IS NOT NULL
                     ORDER BY rowid""",
             (task["id"],),
         ):
@@ -82,10 +82,19 @@ class Executor:
                     tokens[rid] = d["maintained_token"]
         return tokens
 
+    def branch_guard(self, task: Wire, node: PlanNode) -> Truth:
+        if not node.when:
+            return "TRUE"
+        obs = self.world.observe(task, node.when)
+        if obs is None or obs.revision != task["revision"]:
+            return "UNKNOWN"
+        return self.verifier.effect_holds(node.when, obs)
+
     def prepare(self, task: Wire, node: PlanNode) -> None:
         bound = self.resolver.resolve(
             task, node, self.world.snapshot(task), self.tokens(task)
         )
+        self.check_fences(bound.fields)
         with self.store.transaction():
             current = self.store.task(task["id"])
             if (current["revision"], current["state"]) != (task["revision"], "ACTIVE"):
@@ -145,6 +154,19 @@ class Executor:
             self.crash("before_freeze_commit")
         self.crash("after_freeze_commit")
 
+    def check_fences(self, inv: Wire) -> None:
+        fenced = {
+            r[0]
+            for r in self.store.db.execute(
+                "SELECT resource FROM resource_fences WHERE body=?",
+                (inv["body_ref"]["body_id"],),
+            )
+        }
+        if fenced.intersection(b["resource_id"] for b in inv["bindings"]):
+            raise Blocked(
+                "QUARANTINED", "resource awaiting independent recovery clearance"
+            )
+
     def block(self, task: Wire, gap: Wire) -> None:
         with self.store.transaction():
             self.store.db.execute(
@@ -156,6 +178,7 @@ class Executor:
     def send(self, row: sqlite3.Row) -> None:
         task = self.store.task(row["task"])
         inv = json.loads(row["invocation"])
+        self.check_fences(inv)
         self.briefs.sink.push(row["brief"])
         self.crash("after_brief")
         with self.store.transaction():
@@ -165,6 +188,8 @@ class Executor:
             return
         graph = PlanGraph.decode(task["graph"])
         node = next(n for n in graph.nodes if n.id == row["node"])
+        if self.branch_guard(task, node) != "TRUE":
+            raise Blocked("NEED_EVIDENCE", "selected branch condition changed")
         refreshed = self.resolver.resolve(
             task, node, self.world.snapshot(task), self.tokens(task)
         )
@@ -193,6 +218,7 @@ class Executor:
             ).rowcount:
                 return
             self.store.event(task["id"], "create_send", {"invocation_id": row["inv"]})
+        self.check_fences(inv)
         self.crash("after_send_intent")
         reply = self.client.create(row["invocation"], key=row["key"])
         with self.store.transaction():

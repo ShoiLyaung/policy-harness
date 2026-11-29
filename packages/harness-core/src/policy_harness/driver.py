@@ -1,3 +1,4 @@
+import json
 from concurrent.futures import Future
 from dataclasses import asdict
 
@@ -18,6 +19,13 @@ class Driver:
 
     def step(self) -> bool:
         db = self.store.db
+        control = db.execute(
+            "SELECT a.*,c.operation FROM brief_controls c JOIN attempts a ON a.inv=c.inv ORDER BY c.rowid LIMIT 1"
+        ).fetchone()
+        if control:
+            self.executor.delivery(control, control["operation"])
+            db.execute("DELETE FROM brief_controls WHERE inv=?", (control["inv"],))
+            return True
         if self.executor.reconciler.cancel_step():
             return True
         unknown = db.execute(
@@ -80,7 +88,8 @@ class Driver:
             states = dict(
                 db.execute("SELECT node,state FROM nodes WHERE task=? AND rev=?", key)
             )
-            for node in PlanGraph.decode(task["graph"]).nodes:
+            graph = PlanGraph.decode(task["graph"])
+            for node in graph.nodes:
                 if states[node.id] != "READY" or any(
                     states[p] != "DONE" for p in node.depends_on
                 ):
@@ -90,10 +99,84 @@ class Driver:
                     and sum(states[p] == "DONE" for p in node.depends_on_one_of) != 1
                 ):
                     continue
+                if node.when:
+                    group = next(
+                        (
+                            join.depends_on_one_of
+                            for join in graph.nodes
+                            if node.id in join.depends_on_one_of
+                        ),
+                        (node.id,),
+                    )
+                    candidates = [
+                        n
+                        for n in graph.nodes
+                        if n.id in group and states[n.id] != "SKIPPED"
+                    ]
+                    grades = {
+                        n.id: self.executor.branch_guard(task, n) for n in candidates
+                    }
+                    selected = [
+                        identity for identity, val in grades.items() if val == "TRUE"
+                    ]
+                    if len(selected) != 1 or "UNKNOWN" in grades.values():
+                        self.executor.block(
+                            task,
+                            {
+                                "status": "NEED_EVIDENCE",
+                                "reason": "exclusive branch ambiguous",
+                                "conditions": grades,
+                            },
+                        )
+                        return True
+                    if any(states[i] == "READY" and i != selected[0] for i in group):
+                        with self.store.transaction():
+                            db.executemany(
+                                "UPDATE nodes SET state='SKIPPED' WHERE task=? AND rev=? AND node=? AND state='READY'",
+                                [(*key, i) for i in group if i != selected[0]],
+                            )
+                        return True
+                if node.internal_reconcile:
+                    cp = db.execute(
+                        "SELECT evidence FROM resync_checkpoints WHERE task=? AND rev=? AND active=1",
+                        (key[0], key[1] - 1),
+                    ).fetchone()
+                    if not cp:
+                        self.executor.block(
+                            task,
+                            {
+                                "status": "NEED_EVIDENCE",
+                                "reason": "missing reconciliation checkpoint",
+                            },
+                        )
+                        return True
+                    with self.store.transaction():
+                        db.execute(
+                            "UPDATE nodes SET state='DONE' WHERE task=? AND rev=? AND node=?",
+                            (*key, node.id),
+                        )
+                        self.store.event(
+                            task["id"],
+                            "internal_reconciled",
+                            {"node": node.id, "evidence": json.loads(cp[0])},
+                        )
+                    return True
                 try:
                     self.executor.prepare(task, node)
                 except Blocked as exc:
-                    self.executor.block(task, asdict(exc.gap))
+                    body = self.executor.world.snapshot(task).body
+                    self.executor.block(
+                        task,
+                        {
+                            **asdict(exc.gap),
+                            "capability_id": node.capability,
+                            "node": node.id,
+                            "body_ref": {
+                                k: body[k] for k in ("body_id", "profile_revision")
+                            },
+                        },
+                    )
+
                 return True
         return False
 

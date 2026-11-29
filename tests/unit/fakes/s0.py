@@ -1,5 +1,8 @@
+import base64
 from copy import deepcopy
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from policy_harness.canonical import jcs_bytes
 from policy_harness.model import timestamp
 
 
@@ -8,6 +11,8 @@ class FakeS0:
         self.body = body
         self.clock = clock
         self.epoch = 3
+        self.signer = Ed25519PrivateKey.generate()
+        self.clearances = []
         self.records = {}
         self.tokens = {}
         self.generation = 0
@@ -17,6 +22,7 @@ class FakeS0:
     def evidence(self):
         return {
             "availability": "AVAILABLE",
+            "recovery_clearances": deepcopy(self.clearances),
             "body_ref": {k: self.body[k] for k in ("body_id", "profile_revision")},
             "source": self.source,
             "captured_at": timestamp(self.clock),
@@ -101,3 +107,26 @@ class FakeS0:
         }
         self.records[ref] = deepcopy(record)
         return record, dispositions
+
+    def clear(self, eid, resources):
+        summary = self.records["terminal." + eid]
+        view = self.evidence()
+        clearance = {
+            "record_ref": "recovery." + str(len(self.clearances)),
+            "execution_id": eid,
+            "fault_record_ref": summary["record_id"],
+            "cleared_resource_ids": list(resources),
+            "controller_epoch": view["controller_epoch"],
+            "protection_epoch": view["protection_epoch"],
+            "cleared_at": timestamp(self.clock),
+        }
+        payload = {
+            "body_ref": view["body_ref"],
+            "source": view["source"],
+            "clearance": clearance,
+        }
+        clearance["attestation"] = base64.urlsafe_b64encode(
+            self.signer.sign(jcs_bytes(payload))
+        ).decode()
+        self.clearances.append(clearance)
+        return clearance

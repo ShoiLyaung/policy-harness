@@ -35,6 +35,10 @@ def fixed_graph(case, cards, target, revision=1):
                 tuple(n["depends_on"]),
                 tuple(n.get("depends_on_one_of", [])),
                 n["id"] in checkpoints["phases"],
+                {"restore": "sim/holding@1", "retreat": "sim/empty_path_clear@1"}.get(
+                    n["id"]
+                ),
+                n["composition"] == "S2_INTERNAL",
             )
         )
     terminal = checkpoints["terminal_success"]

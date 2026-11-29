@@ -21,6 +21,7 @@ class FakeWorld:
         self.held = None
         self.placed = None
         self.stage = None
+        self.path_clear = True
         self.occluded = False
         self.wrong_cup = False
         self.counter = 0
@@ -88,6 +89,12 @@ class FakeWorld:
             actual = self.held
         if name in ("release", "withdraw", "blue_release", "task_goal"):
             actual = self.placed if self.held is None else None
+        if name == "holding" and self.held is None:
+            actual = None
+        if name == "empty_path_clear" and (
+            self.held is not None or not self.path_clear
+        ):
+            actual = None
         self.counter += 1
         return Observation(
             f"vision.{self.counter}",

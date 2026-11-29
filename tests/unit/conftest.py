@@ -189,3 +189,22 @@ def rig(rig_factory):
             )
         }
     )
+
+
+@pytest.fixture
+def attach_inbox():
+    from policy_harness.inbox import InterruptIngestor
+
+    from .fakes.inputs import FakeAuthoritativeInputs
+
+    def attach(r, inputs=None):
+        r.inputs = inputs or FakeAuthoritativeInputs()
+        r.inbox = InterruptIngestor(
+            r.executor,
+            r.inputs,
+            "monitor.local",
+            {r.s0.source["id"]: r.s0.signer.public_key()},
+        )
+        return r.inbox
+
+    return attach

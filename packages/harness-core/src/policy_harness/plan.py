@@ -1,3 +1,5 @@
+from collections.abc import Callable
+from concurrent.futures import Executor as WorkerPool
 from concurrent.futures import Future
 from dataclasses import asdict, dataclass
 from graphlib import TopologicalSorter
@@ -15,6 +17,8 @@ class PlanNode:
     depends_on: tuple[str, ...] = ()
     depends_on_one_of: tuple[str, ...] = ()
     checkpoint: bool = False
+    when: str | None = None
+    internal_reconcile: bool = False
 
 
 @dataclass(frozen=True)
@@ -66,3 +70,11 @@ class FixedPlanner:
         ticket: Future[PlanGraph] = Future()
         ticket.set_result(self.plans[snapshot["intent"]["plan"]])
         return ticket
+
+
+class ThreadPlanner:
+    def __init__(self, pool: WorkerPool, plan: Callable[[Wire], PlanGraph]) -> None:
+        self.pool, self.plan = pool, plan
+
+    def request(self, snapshot: Wire) -> Future[PlanGraph]:
+        return self.pool.submit(self.plan, snapshot)
