@@ -90,12 +90,26 @@ class Executor:
             return "UNKNOWN"
         return self.verifier.effect_holds(node.when, obs)
 
-    def prepare(self, task: Wire, node: PlanNode) -> None:
+    def prepare(
+        self,
+        task: Wire,
+        node: PlanNode,
+        *,
+        authorize_retry: Callable[[], None] | None = None,
+    ) -> None:
         bound = self.resolver.resolve(
             task, node, self.world.snapshot(task), self.tokens(task)
         )
         self.check_fences(bound.fields)
         with self.store.transaction():
+            if authorize_retry:
+                prior = self.store.task(task["id"])
+                if prior["revision"] != task["revision"] or prior["state"] not in (
+                    "REPLAN_REQUIRED",
+                    "FENCED",
+                ):
+                    raise Blocked("BLOCKED", "retry authorization expired")
+                authorize_retry()
             current = self.store.task(task["id"])
             if (current["revision"], current["state"]) != (task["revision"], "ACTIVE"):
                 return

@@ -51,6 +51,10 @@ class InterruptIngestor:
 
     def _fence(self, task_id: str, cause: str) -> None:
         task = self.store.task(task_id)
+        self.store.db.execute(
+            "INSERT OR IGNORE INTO task_fences VALUES(?,?,?)",
+            (task_id, task["revision"], cause),
+        )
         self.store.db.execute("UPDATE tasks SET state='FENCED' WHERE id=?", (task_id,))
         for row in self.store.db.execute(
             "SELECT * FROM attempts WHERE task=? AND rev=?", (task_id, task["revision"])
@@ -178,6 +182,41 @@ class InterruptIngestor:
                     self._fence(task_id, message["event_id"])
             self._drain(*key)
 
+    def ingest_protection(self, task_id: str, source: str, message: Wire) -> None:
+        if source not in self.authority or message["producer"]["id"] != source:
+            raise PermissionError("untrusted protection source")
+        self.executor.resolver.registry.contracts.validate(
+            "./schemas/event.schema.json#/$defs/ProtectionReceipt", message
+        )
+        if message["scope"].get("task_id", task_id) != task_id:
+            raise PermissionError("protection record outside task scope")
+        doc = jcs_bytes(message)
+        with self.store.transaction():
+            old = self.store.db.execute(
+                "SELECT payload FROM protection_receipts WHERE id=?",
+                (message["protection_id"],),
+            ).fetchone()
+            if old:
+                if old[0] != doc:
+                    raise ValueError("conflicting protection record")
+                return
+            self.store.db.execute(
+                "INSERT INTO protection_receipts VALUES(?,?,?,?)",
+                (message["protection_id"], message["event_ref"], task_id, doc),
+            )
+            self.store.event(task_id, "protection_ingested", message)
+            task = self.store.task(task_id)
+            for row in self.store.db.execute(
+                "SELECT invocation FROM attempts WHERE task=? AND rev=? AND state NOT IN ('CLOSED','RECONCILED','WITHDRAWN')",
+                (task_id, task["revision"]),
+            ):
+                inv = json.loads(row[0])
+                if inv["body_ref"]["body_id"] == message["scope"]["body_id"] and set(
+                    message["scope"]["resource_ids"]
+                ).intersection(b["resource_id"] for b in inv["bindings"]):
+                    self._fence(task_id, message["event_ref"])
+                    break
+
     def _drain(self, producer: str, boot: str) -> None:
         key = (producer, boot)
         db = self.store.db
@@ -236,7 +275,7 @@ class InterruptIngestor:
                     (position, *key),
                 )
 
-    def _settled(self, task: str, rev: int) -> bool:
+    def settled(self, task: str, rev: int) -> bool:
         """Verify each exposed attempt against a fresh execution read and independent S0 history."""
         rows = list(
             self.store.db.execute(
@@ -368,7 +407,7 @@ class InterruptIngestor:
             (task_id, cp["rev"]),
         ).fetchone():
             return False
-        if not self._settled(task_id, cp["rev"]):
+        if not self.settled(task_id, cp["rev"]):
             return False
         snapshot = self.executor.world.snapshot(task).evidence
         if (

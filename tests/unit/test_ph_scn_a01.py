@@ -83,3 +83,46 @@ def test_f01_lost_receipt(a01, scenarios_dir):
     }
     assert_vector(vector(load_case(scenarios_dir, "A01"), "F01"), rows)
     assert r.provider.activations == 3 and r.trace.count(("CREATE", identity)) == 1
+
+
+@pytest.mark.parametrize("receipt_first", [False, True])
+def test_f01b_retry_budget(a01, example, attach_inbox, scenarios_dir, receipt_first):
+    from .scenario.vectors import assert_vector, vector
+    from .test_ph_retry_budget import exercise_f01b, setup_retry
+
+    r = setup_retry(a01, attach_inbox)
+    event = exercise_f01b(r, example, attach_inbox, receipt_first)
+    logs = r.api.stream_task_events("user", r.task)
+
+    def last(kind):
+        return next(e for e in reversed(logs) if e["kind"] == kind)
+
+    irq = last("event_ingested")
+    applied = last("protection_ingested")
+    assert (applied["cursor"] < irq["cursor"]) == receipt_first
+    spent, deny, change, replan = (
+        last(k)
+        for k in (
+            "budget_exhausted",
+            "dispatch_denied",
+            "condition_changed",
+            "rearm_authorized",
+        )
+    )
+    assert spent["data"]["used"] == spent["data"]["limit"] == 1
+    assert (
+        deny["data"]["event_id"] == event["event_id"]
+        and replan["data"]["changed"] is True
+    )
+    assert_vector(
+        vector(load_case(scenarios_dir, "A01"), "F01b"),
+        {
+            "irq": (irq["cursor"], irq["data"]),
+            "applied": (applied["cursor"], applied["data"]),
+            "spent": (spent["cursor"], {"同条件": "已耗尽"}),
+            "deny": (deny["cursor"], {"同条件新调用": "未派发"}),
+            "changed": (change["cursor"], {"工况": "变化已核实"}),
+            "replan": (replan["cursor"], {"入口": "变化条件已对账"}),
+        },
+        external={"hold", "cause", "requested"},
+    )

@@ -34,5 +34,11 @@ CREATE TABLE IF NOT EXISTS resync_checkpoints(task TEXT REFERENCES tasks,rev INT
  baseline INTEGER,processed INTEGER,high INTEGER,cause TEXT,active INTEGER NOT NULL DEFAULT 0,evidence BLOB,PRIMARY KEY(task,rev));
 CREATE TABLE IF NOT EXISTS resource_fences(body TEXT,resource TEXT,cause TEXT,inv TEXT REFERENCES attempts,PRIMARY KEY(body,resource,cause));
 CREATE TABLE IF NOT EXISTS brief_controls(inv TEXT PRIMARY KEY REFERENCES attempts,operation TEXT);
+CREATE TABLE IF NOT EXISTS task_fences(task TEXT REFERENCES tasks,rev INTEGER,cause TEXT,PRIMARY KEY(task,rev,cause));
+CREATE TABLE IF NOT EXISTS protection_receipts(id TEXT PRIMARY KEY,event TEXT,task TEXT REFERENCES tasks,payload BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS retry_budgets(task TEXT REFERENCES tasks,node TEXT,kind TEXT,failure TEXT,used INTEGER NOT NULL,
+ PRIMARY KEY(task,node,kind,failure));
+CREATE TABLE IF NOT EXISTS condition_changes(observation TEXT PRIMARY KEY,producer TEXT,boot TEXT,seq INTEGER,current TEXT,
+ UNIQUE(producer,boot,seq));
 CREATE TABLE IF NOT EXISTS id_allocations(id TEXT PRIMARY KEY);
 """

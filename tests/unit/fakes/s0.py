@@ -130,3 +130,13 @@ class FakeS0:
         ).decode()
         self.clearances.append(clearance)
         return clearance
+
+    def protect(self, request):
+        self.epoch += 1
+        return {
+            **request,
+            "protocol_version": "1.0.0",
+            "producer": {**self.source, "sequence": self.epoch},
+            "protection_epoch": self.epoch,
+            "applied_at": timestamp(self.clock),
+        }
