@@ -1,0 +1,40 @@
+"""Schema for the single active Core driver."""
+
+DDL = """
+CREATE TABLE IF NOT EXISTS schema_version(version INTEGER PRIMARY KEY CHECK(version=1));
+INSERT OR IGNORE INTO schema_version VALUES(1);
+CREATE TABLE IF NOT EXISTS tasks(
+ task TEXT PRIMARY KEY, principal TEXT NOT NULL, rev INTEGER NOT NULL, state TEXT NOT NULL,
+ intent BLOB NOT NULL, body TEXT NOT NULL, limits BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS client_requests(
+ principal TEXT, op TEXT, key TEXT, digest TEXT NOT NULL, task TEXT REFERENCES tasks,
+ PRIMARY KEY(principal,op,key));
+CREATE TABLE IF NOT EXISTS goal_revisions(
+ task TEXT REFERENCES tasks, rev INTEGER, intent BLOB NOT NULL, PRIMARY KEY(task,rev));
+CREATE TABLE IF NOT EXISTS graphs(task TEXT, rev INTEGER, terminal TEXT, PRIMARY KEY(task,rev));
+CREATE TABLE IF NOT EXISTS nodes(
+ task TEXT, rev INTEGER, node TEXT, definition BLOB NOT NULL, state TEXT NOT NULL, gap BLOB,
+ PRIMARY KEY(task,rev,node), FOREIGN KEY(task,rev) REFERENCES graphs);
+CREATE TABLE IF NOT EXISTS attempts(
+ inv TEXT PRIMARY KEY, task TEXT NOT NULL, rev INTEGER NOT NULL, node TEXT NOT NULL, number INTEGER NOT NULL,
+ state TEXT NOT NULL, view TEXT NOT NULL DEFAULT 'CURRENT', admission TEXT, eid TEXT UNIQUE,
+ poll_at INTEGER NOT NULL DEFAULT 0, latest INTEGER, verified INTEGER NOT NULL DEFAULT 0,
+ UNIQUE(task,rev,node,number), FOREIGN KEY(task,rev,node) REFERENCES nodes);
+CREATE TABLE IF NOT EXISTS outbox(inv TEXT PRIMARY KEY REFERENCES attempts, key TEXT UNIQUE NOT NULL,
+ payload BLOB NOT NULL, frozen INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS briefs(inv TEXT PRIMARY KEY REFERENCES attempts, id TEXT UNIQUE NOT NULL,
+ payload BLOB NOT NULL, due INTEGER NOT NULL, state TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS brief_deliveries(seq INTEGER PRIMARY KEY AUTOINCREMENT,
+ inv TEXT REFERENCES attempts, message BLOB);
+CREATE TABLE IF NOT EXISTS execution_revisions(eid TEXT, revision INTEGER, payload BLOB NOT NULL,
+ PRIMARY KEY(eid,revision));
+CREATE TABLE IF NOT EXISTS body_snapshots(inv TEXT PRIMARY KEY REFERENCES attempts, payload BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS observations(task TEXT, rev INTEGER, id TEXT, payload BLOB NOT NULL,
+ PRIMARY KEY(task,rev,id));
+CREATE TABLE IF NOT EXISTS resource_fences(body TEXT, rid TEXT, cause TEXT, PRIMARY KEY(body,rid,cause));
+CREATE TABLE IF NOT EXISTS verifications(id TEXT PRIMARY KEY, task TEXT, rev INTEGER, subject TEXT, payload BLOB);
+CREATE TABLE IF NOT EXISTS task_events(seq INTEGER PRIMARY KEY AUTOINCREMENT, task TEXT, kind TEXT, payload BLOB);
+CREATE INDEX IF NOT EXISTS task_event_page ON task_events(task,seq);
+CREATE TABLE IF NOT EXISTS trace(seq INTEGER PRIMARY KEY AUTOINCREMENT, task TEXT, kind TEXT, payload BLOB);
+CREATE TABLE IF NOT EXISTS id_allocations(n INTEGER PRIMARY KEY, id TEXT UNIQUE);
+"""

@@ -1,0 +1,114 @@
+import json
+from copy import deepcopy
+from pathlib import Path
+
+from policy_harness.api import CoreAPI
+from policy_harness.authorization import DeploymentAuthorization
+from policy_harness.briefs import BriefScheduler
+from policy_harness.contracts.operations import Operations
+from policy_harness.contracts.registry import ContractRegistry
+from policy_harness.driver import Driver
+from policy_harness.executor import Executor
+from policy_harness.plan import FixedPlanner, PlanGraph, PlanNode
+from policy_harness.registry import Registry
+from policy_harness.resolver import Resolver
+from policy_harness.s1.client import CoreExecutionClient
+from policy_harness.store import Store
+
+from .monitor import FakeMonitor
+from .s0 import FakeS0
+from .s1 import FakeS1
+from .world import FakeWorld
+
+
+class Rig:
+    def __init__(self, path, contracts, clock, ids):
+        self.path, self.clock, self.ids = path, clock, ids
+        self.contracts = ContractRegistry.load(contracts)
+        self.ops = Operations(self.contracts)
+
+        def sample(name):
+            return json.loads((contracts / "examples" / (name + ".json")).read_bytes())
+
+        cards = [sample("capability.acquire-object"), sample("capability.move-payload")]
+        cards.extend(
+            json.loads(f.read_bytes())
+            for f in sorted(
+                Path(__file__).resolve().parents[1].joinpath("cards").glob("*.json")
+            )
+        )
+        self.cards = {c["capability_id"]: c for c in cards}
+        profile = sample("body-profile.g1-inspire")
+        self.s0 = FakeS0(profile, clock)
+        iv = sample("invocation.pick-red-cup")
+        shelf = deepcopy(iv["targets"][0])
+        shelf["entity_id"] = "shelf"
+        self.world = FakeWorld(
+            self.s0, clock, [*iv["targets"], *iv["forbidden_targets"], shelf]
+        )
+        self.s1 = FakeS1(self.s0, self.world, self.cards, clock)
+        self.monitor = FakeMonitor()
+        needs = [n for c in cards for n in c["monitoring_requirements"]["needs"]]
+        self.auth = DeploymentAuthorization(
+            frozenset(
+                (profile["body_id"], profile["profile_revision"], c["schema_digest"])
+                for c in cards
+                if "unknown_payload" not in c["capability_id"]
+            ),
+            frozenset(n["kind_id"] for n in needs),
+            frozenset(
+                b["value"]
+                for n in needs
+                for b in n["argument_bindings"]
+                if b["argument"].endswith("policy_ref")
+            ),
+        )
+        node = PlanNode(
+            "pick", "tvla.acquire_object", {"target_id": "cup.red"}, "sim/held@1"
+        )
+        self.planner = FixedPlanner({1: PlanGraph((node,), "pick")})
+        self.intent = {
+            "target_id": "cup.red",
+            "forbidden_targets": ["cup.blue"],
+            "predicate": "sim/held@1",
+        }
+        self.connect()
+
+    def connect(self):
+        self.store = Store.open(self.path, self.ids)
+        self.client = CoreExecutionClient(self.ops, self.s1)
+        self.registry = Registry(self.contracts)
+        assert self.registry.refresh(self.client)
+        self.resolver = Resolver(self.registry, self.auth, self.clock)
+        self.briefs = BriefScheduler(
+            self.store, self.contracts, self.monitor, self.clock, 2_000_000, 8_000_000
+        )
+        self.executor = Executor(
+            self.store, self.resolver, self.briefs, self.client, self.world, self.clock
+        )
+        self.driver = Driver(self.executor, self.planner, self.s0)
+        self.api = CoreAPI(self.store)
+
+    def start(self):
+        self.driver.planner = self.planner
+        self.task = self.api.submit_task(
+            "operator", "request", self.intent, body=self.s0.body_ref["body_id"]
+        ).task_id
+        return self.task
+
+    def until(self, predicate, limit=500):
+        for _ in range(limit):
+            if predicate():
+                return
+            if not self.driver.step():
+                self.clock.advance(2_000_000)
+        raise AssertionError(
+            (
+                self.api.query_task("operator", self.task),
+                self.store.rows("SELECT state,view FROM attempts"),
+            )
+        )
+
+    def restart(self):
+        self.store.close()
+        self.connect()

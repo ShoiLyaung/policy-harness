@@ -72,3 +72,14 @@ def port():
     from policy_harness.s1.port import S1Transport
 
     return Mock(spec=S1Transport)
+
+
+@pytest.fixture
+def rig(tmp_path, contracts, clock, ids):
+    from .fakes.rig import Rig
+
+    instance = Rig(tmp_path / "core.sqlite", contracts, clock, ids)
+    try:
+        yield instance
+    finally:
+        instance.store.close()
