@@ -42,17 +42,26 @@ class InterruptIngestor:
         self.authority = authority
         self.executor.authority = authority
         self.baseline_rules = baseline_rules
+        self.executor.drain_inbox = self.drain_pending
 
     def subscribe(self, producer: str, boot: str, cursor: int) -> None:
         if producer != self.monitor_id or cursor < 0:
             raise ValueError("invalid producer subscription")
-        self.store.db.execute(
-            "INSERT OR IGNORE INTO producer_cursors VALUES(?,?,?)",
-            (producer, boot, cursor),
-        )
+        with self.store.transaction():
+            self.store.db.execute(
+                "INSERT OR IGNORE INTO producer_cursors VALUES(?,?,?)",
+                (producer, boot, cursor),
+            )
 
     def _fence(self, task_id: str, cause: str) -> None:
         task = self.store.task(task_id)
+        if task["state"] in (
+            "SUCCESS",
+            "FAILED",
+            "CANCEL_REGISTERED",
+            "CANCEL_SETTLED",
+        ):
+            return
         self.store.db.execute(
             "INSERT OR IGNORE INTO task_fences VALUES(?,?,?)",
             (task_id, task["revision"], cause),
@@ -153,61 +162,74 @@ class InterruptIngestor:
                 "INSERT INTO inbox VALUES(?,?,?,?,?,?,?)",
                 (*key, seq, task_id, kind, doc, 0),
             )
-            if event:
-                current = self.store.task(task_id)
-                contexts = message["detection"]["phase_contexts"]
-                current_phase = any(
-                    c["task_id"] == task_id
-                    and c["goal_revision"] == current["revision"]
-                    for c in contexts
-                )
-                live_ids = {
-                    r[0]
-                    for r in self.store.db.execute(
-                        "SELECT execution FROM attempts WHERE task=? AND rev=? AND state='ADMITTED'",
-                        (task_id, current["revision"]),
-                    )
-                }
-                matched = bool(
-                    live_ids.intersection(
-                        message["interrupt"]["affected_execution_ids"]
-                    )
-                )
-                detection = message["detection"]
-                if (
-                    detection["intent_status"] == "UNKNOWN"
-                    and detection["layer"] == "RULE"
-                    and detection["rule_ref"] in self.baseline_rules
-                ):
-                    actual = self.store.db.execute(
-                        "SELECT 1 FROM protection_receipts WHERE id=? AND event=?",
-                        (message["protection_ref"], message["event_id"]),
-                    ).fetchone()
-                    if not actual:
-                        self.store.db.execute(
-                            "INSERT OR IGNORE INTO baseline_holds VALUES(?,?,?)",
-                            (
-                                message["scope"]["body_id"],
-                                message["event_id"],
-                                message["protection_ref"],
-                            ),
-                        )
-                        self.store.event(
-                            task_id,
-                            "awaiting_protection_scope",
-                            {"event_id": message["event_id"]},
-                        )
-                elif current_phase or matched:
-                    if message["interrupt"]["disposition"] == "CANCEL_AFFECTED":
-                        self._fence(task_id, message["event_id"])
-                    else:
-                        self.store.db.execute(
-                            "UPDATE tasks SET state='REEVALUATE' WHERE id=?", (task_id,)
-                        )
-                        self.store.event(
-                            task_id, "reevaluate", {"event_id": message["event_id"]}
-                        )
             self._drain(*key)
+
+    def _apply_event(self, task_id: str, message: Wire) -> None:
+        current = self.store.task(task_id)
+        contexts = message["detection"]["phase_contexts"]
+        current_phase = any(
+            c["task_id"] == task_id and c["goal_revision"] == current["revision"]
+            for c in contexts
+        )
+        live_ids = {
+            r[0]
+            for r in self.store.db.execute(
+                "SELECT execution FROM attempts WHERE task=? AND rev=? AND state='ADMITTED'",
+                (task_id, current["revision"]),
+            )
+        }
+        matched = bool(
+            live_ids.intersection(message["interrupt"]["affected_execution_ids"])
+        )
+        detection = message["detection"]
+        if (
+            detection["intent_status"] == "UNKNOWN"
+            and detection["layer"] == "RULE"
+            and detection["rule_ref"] in self.baseline_rules
+        ):
+            actual = self.store.db.execute(
+                "SELECT 1 FROM protection_receipts WHERE id=? AND event=?",
+                (message["protection_ref"], message["event_id"]),
+            ).fetchone()
+            if not actual:
+                self.store.db.execute(
+                    "INSERT OR IGNORE INTO baseline_holds VALUES(?,?,?)",
+                    (
+                        message["scope"]["body_id"],
+                        message["event_id"],
+                        message["protection_ref"],
+                    ),
+                )
+                self.store.event(
+                    task_id,
+                    "awaiting_protection_scope",
+                    {"event_id": message["event_id"]},
+                )
+        elif current_phase or matched:
+            if message["interrupt"]["disposition"] == "CANCEL_AFFECTED":
+                self._fence(task_id, message["event_id"])
+            else:
+                if not self.store.db.execute(
+                    """UPDATE tasks SET state='REEVALUATE' WHERE id=? AND state NOT IN
+                    ('SUCCESS','FAILED','CANCEL_REGISTERED','CANCEL_SETTLED','FENCED') AND NOT EXISTS
+                    (SELECT 1 FROM task_fences f WHERE f.task=tasks.id AND f.rev=tasks.revision)""",
+                    (task_id,),
+                ).rowcount:
+                    return
+                self.store.event(
+                    task_id, "reevaluate", {"event_id": message["event_id"]}
+                )
+
+    def drain_pending(self) -> bool:
+        row = self.store.db.execute("""SELECT i.producer,i.boot FROM inbox i JOIN producer_cursors p
+                   ON p.producer=i.producer AND p.boot=i.boot WHERE i.processed=0 AND i.seq=1+COALESCE(
+                   (SELECT processed FROM resync_checkpoints c WHERE c.producer=p.producer AND c.boot=p.boot
+                    AND cause='retention_gap' ORDER BY rowid DESC LIMIT 1),p.cursor) ORDER BY i.rowid LIMIT 1""").fetchone()
+        if row is None:
+            return False
+        with self.store.transaction():
+            self._drain(row["producer"], row["boot"])
+        return True
 
     def ingest_protection(self, task_id: str, source: str, message: Wire) -> None:
         if source not in self.authority or message["producer"]["id"] != source:
@@ -271,13 +293,15 @@ class InterruptIngestor:
             position += 1
             message = json.loads(row["payload"])
             if not row["processed"]:
-                if cp:
+                if cp and not cp["active"]:
                     self.executor.crash("during_gap_replay")
                 self.store.event(row["task"], row["kind"] + "_ingested", message)
                 db.execute(
                     "UPDATE inbox SET processed=1 WHERE producer=? AND boot=? AND seq=?",
                     (*key, position),
                 )
+                if row["kind"] == "event":
+                    self._apply_event(row["task"], message)
                 if row["kind"] == "event" and message["kind"] == "user/correction":
                     task = self.store.task(row["task"])
                     if (

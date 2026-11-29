@@ -7,6 +7,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from .briefs import BriefScheduler
 from .canonical import jcs_bytes, sha256_digest
 from .context import ContextSource
+from .contracts.errors import LocalContractError
 from .contracts.operations import Correlation, Valid
 from .evidence import clearance_for, historical_join
 from .model import Blocked, Truth, Wire, stamp, timestamp
@@ -33,6 +34,7 @@ class Executor:
         self.briefs, self.world, self.clock = briefs, world, clock
         self.authority: dict[str, Ed25519PublicKey] = {}
         self.client.freeze_mutation = store.freeze_mutation
+        self.drain_inbox: Callable[[], bool] | None = None
         self.verifier = Verifier(clock)
         self.reconciler = Reconciler(store, client, clock)
         self.crash: Callable[[str], None] = lambda point: None
@@ -70,7 +72,7 @@ class Executor:
                 "UPDATE tasks SET state='FAILED' WHERE id=? AND revision=? AND state='ACTIVE'",
                 (task["id"], row["rev"]),
             )
-        self.delivery(row, "END")
+            self.store.queue_control(row["inv"], "END")
 
     def tokens(self, task: Wire) -> dict[str, str]:
         tokens: dict[str, str] = {}
@@ -138,10 +140,17 @@ class Executor:
                     "t": issued["t"] + inv["timeout"]["start_within_ms"] * 1_000_000,
                 },
             )
-            self.resolver.registry.contracts.validate(
-                "./schemas/invocation.schema.json", inv
-            )
-            brief = self.briefs.bind(inv, bound.card, self.store.new("brief"), 0)
+            try:
+                self.resolver.registry.contracts.validate(
+                    "./schemas/invocation.schema.json", inv
+                )
+                brief = self.briefs.bind(inv, bound.card, self.store.new("brief"), 0)
+            except LocalContractError as exc:
+                raise Blocked(
+                    "BLOCKED",
+                    "invalid bound invocation or phase brief",
+                    node.capability,
+                ) from exc
             self.store.db.execute(
                 """INSERT INTO attempts(inv,key,task,rev,node,number,state,invocation,brief)
                 VALUES(?,?,?,?,?,?,'FROZEN',?,?)""",
@@ -185,7 +194,7 @@ class Executor:
     def block(self, task: Wire, gap: Wire) -> None:
         with self.store.transaction():
             self.store.db.execute(
-                "UPDATE tasks SET state='BLOCKED',gap=? WHERE id=? AND revision=?",
+                "UPDATE tasks SET state='BLOCKED',gap=? WHERE id=? AND revision=? AND state='ACTIVE'",
                 (jcs_bytes(gap), task["id"], task["revision"]),
             )
             self.store.event(task["id"], "dispatch_denied", gap)
@@ -193,6 +202,11 @@ class Executor:
     def send(self, row: sqlite3.Row) -> None:
         task = self.store.task(row["task"])
         inv = json.loads(row["invocation"])
+        if self.store.db.execute(
+            "SELECT 1 FROM inbox WHERE task=? AND kind='event' AND processed=0",
+            (row["task"],),
+        ).fetchone():
+            return
         self.check_fences(inv)
         lease = self.delivery(row)
         if lease is None:
@@ -203,6 +217,59 @@ class Executor:
         task = self.store.task(row["task"])
         if task["state"] != "ACTIVE" or task["revision"] != row["rev"]:
             return
+        self._validate_send(row, inv, task)
+        with self.store.transaction():
+            if self.store.db.execute(
+                "SELECT 1 FROM baseline_holds WHERE body=?",
+                (inv["body_ref"]["body_id"],),
+            ).fetchone():
+                return
+            if not self.store.db.execute(
+                """UPDATE attempts SET state='CREATE_POSSIBLY_SENT' WHERE inv=? AND state='FROZEN'
+                AND EXISTS(SELECT 1 FROM tasks WHERE id=attempts.task AND revision=attempts.rev AND state='ACTIVE')
+                AND NOT EXISTS(SELECT 1 FROM inbox WHERE task=attempts.task AND kind='event' AND processed=0)""",
+                (row["inv"],),
+            ).rowcount:
+                return
+            self.store.event(task["id"], "create_send", {"invocation_id": row["inv"]})
+        self.crash("after_send_intent")
+        if not definitely_before(self.clock.now(), stamp(lease), self.clock):
+            lease = self.delivery(row)
+            if lease is None:
+                return
+            task = self.store.task(row["task"])
+            if (
+                task["state"] != "ACTIVE"
+                or task["revision"] != row["rev"]
+                or self.store.db.execute(
+                    """SELECT 1 FROM baseline_holds WHERE body=? UNION ALL
+                   SELECT 1 FROM inbox WHERE task=? AND kind='event' AND processed=0""",
+                    (inv["body_ref"]["body_id"], row["task"]),
+                ).fetchone()
+            ):
+                return
+            self.check_fences(inv)
+            self._validate_send(row, inv, task)
+            if not definitely_before(self.clock.now(), stamp(lease), self.clock):
+                raise Blocked("NEED_EVIDENCE", "brief lease elapsed during handoff")
+        if not definitely_before(
+            self.clock.now(), stamp(inv["start_deadline"]), self.clock
+        ):
+            raise Blocked("BLOCKED", "start deadline elapsed during handoff")
+        reply = self.client.create(row["invocation"], key=row["key"])
+        with self.store.transaction():
+            if isinstance(reply, Valid):
+                self.crash("before_admission_commit")
+                self.store.apply_admission(row["inv"], reply)
+            else:
+                self.store.db.execute(
+                    "UPDATE attempts SET state='UNKNOWN' WHERE inv=?", (row["inv"],)
+                )
+                self.store.event(
+                    task["id"], "uncertain_create", {"invocation_id": row["inv"]}
+                )
+
+    def _validate_send(self, row: sqlite3.Row, inv: Wire, task: Wire) -> None:
         graph = PlanGraph.decode(task["graph"])
         node = next(n for n in graph.nodes if n.id == row["node"])
         if self.branch_guard(task, node) != "TRUE":
@@ -294,42 +361,6 @@ class Executor:
             else:
                 raise Blocked(
                     "NEED_EVIDENCE", "no qualified concurrent resource combination"
-                )
-        if not definitely_before(self.clock.now(), stamp(lease), self.clock):
-            lease = self.delivery(row)
-            if lease is None or not definitely_before(
-                self.clock.now(), stamp(lease), self.clock
-            ):
-                raise Blocked("NEED_EVIDENCE", "brief lease elapsed during handoff")
-        if not definitely_before(
-            self.clock.now(), stamp(inv["start_deadline"]), self.clock
-        ):
-            raise Blocked("BLOCKED", "start deadline elapsed during handoff")
-        with self.store.transaction():
-            if self.store.db.execute(
-                "SELECT 1 FROM baseline_holds WHERE body=?",
-                (inv["body_ref"]["body_id"],),
-            ).fetchone():
-                return
-            if not self.store.db.execute(
-                """UPDATE attempts SET state='CREATE_POSSIBLY_SENT' WHERE inv=? AND state='FROZEN'
-                AND EXISTS(SELECT 1 FROM tasks WHERE id=attempts.task AND revision=attempts.rev AND state='ACTIVE')""",
-                (row["inv"],),
-            ).rowcount:
-                return
-            self.store.event(task["id"], "create_send", {"invocation_id": row["inv"]})
-        self.crash("after_send_intent")
-        reply = self.client.create(row["invocation"], key=row["key"])
-        with self.store.transaction():
-            if isinstance(reply, Valid):
-                self.crash("before_admission_commit")
-                self.store.apply_admission(row["inv"], reply)
-            else:
-                self.store.db.execute(
-                    "UPDATE attempts SET state='UNKNOWN' WHERE inv=?", (row["inv"],)
-                )
-                self.store.event(
-                    task["id"], "uncertain_create", {"invocation_id": row["inv"]}
                 )
 
     def delivery(self, row: sqlite3.Row, operation: str | None = None) -> Wire | None:
@@ -579,11 +610,13 @@ class Executor:
                         "reason": "body epoch or availability changed",
                     },
                 )
-                self.delivery(row, "REVOKE")
+                with self.store.transaction():
+                    self.store.queue_control(row["inv"], "REVOKE")
                 return
         if "result" in reply.value:
             self.crash("after_terminal_commit")
-            self.delivery(row, "END")
+            with self.store.transaction():
+                self.store.queue_control(row["inv"], "END")
         else:
             with self.store.transaction():
                 self.reconciler.defer(row["inv"])

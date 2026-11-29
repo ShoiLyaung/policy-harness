@@ -40,10 +40,10 @@ def primary_contact_source(body: Wire, resource: Wire, selector: Wire) -> Wire:
         if any(
             c.get("measured_resource_id", sensor["resource_id"])
             != resource["resource_id"]
-            or c["units"] != selector["raw_units"]
-            or c["range"] != selector["raw_range"]
-            or c["quantity"] != selector["quantity"]
-            or c["raw_type"] != selector["raw_type"]
+            or c.get("units") != selector["raw_units"]
+            or c.get("range") != selector["raw_range"]
+            or c.get("quantity") != selector["quantity"]
+            or c.get("raw_type") != selector["raw_type"]
             for c in channels
         ):
             continue

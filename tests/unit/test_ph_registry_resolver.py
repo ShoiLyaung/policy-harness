@@ -110,6 +110,12 @@ def test_required_resource_kind_and_axisless_sensor(rig):
     sensor = next(
         x for x in r.s0.body["sensors"] if x["sensor_id"] == "right.hand.force"
     )
+    from copy import deepcopy
+
+    axisless = deepcopy(selector)
+    axisless.pop("channel_axis_roles")
+    with pytest.raises(Blocked):
+        primary_contact_source(r.s0.body, hand, axisless)
     del sensor["channels"][0]["axis_id"]
     with pytest.raises(Blocked):
         primary_contact_source(r.s0.body, hand, selector)

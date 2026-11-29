@@ -1,4 +1,6 @@
 import json
+import sqlite3
+from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import asdict
 
@@ -6,6 +8,7 @@ from .canonical import jcs_bytes
 from .executor import Executor
 from .model import Blocked, stamp
 from .plan import PlanGraph, Planner
+from .runtime import definitely_before
 
 
 class Driver:
@@ -24,6 +27,23 @@ class Driver:
 
     def step(self) -> bool:
         db = self.store.db
+        if self.executor.drain_inbox and self.executor.drain_inbox():
+            return True
+        if self._reconcile_step(retry=False):
+            return True
+        if self._deadline_step():
+            return True
+        due = db.execute(
+            """SELECT a.* FROM attempts a JOIN briefs b ON b.inv=a.inv JOIN tasks t ON t.id=a.task
+              WHERE b.closed=0 AND NOT EXISTS(SELECT 1 FROM control_outbox WHERE delivered=0) AND NOT EXISTS(SELECT 1 FROM pending_execution_reads p WHERE p.inv=a.inv) AND b.due<=? AND a.state='ADMITTED' AND t.revision=a.rev AND t.state='ACTIVE'
+              ORDER BY b.due LIMIT 1""",
+            (self.executor.clock.now().t,),
+        ).fetchone()
+        if due:
+            self.executor.delivery(due)
+            return True
+        if self._reconcile_step(retry=True):
+            return True
         pending = db.execute(
             "SELECT message_id,payload FROM control_outbox WHERE delivered=0 ORDER BY rowid LIMIT 1"
         ).fetchone()
@@ -36,63 +56,16 @@ class Driver:
         if control:
             self.executor.delivery(control, control["operation"])
             return True
-        if self.executor.reconciler.cancel_step():
-            return True
-        settling = db.execute(
-            """SELECT a.* FROM attempts a LEFT JOIN read_schedule s ON s.inv=a.inv
-            WHERE a.state IN ('CANCEL_SETTLING','CANCEL_FENCED') AND COALESCE(s.due,0)<=? ORDER BY a.rowid LIMIT 1""",
-            (self.executor.clock.now().t,),
-        ).fetchone()
-        if settling:
-            self.executor.finish_cancel(settling)
-            return True
-        unknown = db.execute(
-            """SELECT a.* FROM attempts a LEFT JOIN read_schedule s ON s.inv=a.inv
-              WHERE a.state IN ('UNKNOWN','PENDING','CREATE_POSSIBLY_SENT','RECOVER') AND COALESCE(s.due,0)<=?
-              ORDER BY a.rowid LIMIT 1""",
-            (self.executor.clock.now().t,),
-        ).fetchone()
-        if unknown:
-            self.executor.reconciler.lookup(unknown)
-            return True
-        required = db.execute(
-            """SELECT a.* FROM attempts a JOIN pending_execution_reads p ON p.inv=a.inv
-             LEFT JOIN read_schedule s ON s.inv=a.inv WHERE a.state='ADMITTED' AND COALESCE(s.due,0)<=?
-             ORDER BY a.rowid LIMIT 1""",
-            (self.executor.clock.now().t,),
-        ).fetchone()
-        if required:
-            self.executor.read(required)
-            return True
-        due = db.execute(
-            """SELECT a.* FROM attempts a JOIN briefs b ON b.inv=a.inv JOIN tasks t ON t.id=a.task
-              WHERE b.closed=0 AND NOT EXISTS(SELECT 1 FROM pending_execution_reads p WHERE p.inv=a.inv) AND b.due<=? AND a.state='ADMITTED' AND t.revision=a.rev AND t.state='ACTIVE'
-              ORDER BY b.due LIMIT 1""",
-            (self.executor.clock.now().t,),
-        ).fetchone()
-        if due:
-            self.executor.delivery(due)
-            return True
-        for state, action in (
-            ("REJECTED", self.executor.rejected),
-            ("ADMITTED", self.executor.read),
-            ("VERIFY", self.executor.verify),
-            ("FROZEN", self.executor.send),
+        if self.executor.reconciler.cancel_step("QUEUED") or self._attempt_step(
+            "FROZEN", self.executor.send
         ):
-            row = db.execute(
-                """SELECT a.* FROM attempts a JOIN tasks t ON t.id=a.task
-                 WHERE a.state=? AND a.rev=t.revision AND t.state='ACTIVE'
-                 AND (a.state!='FROZEN' OR NOT EXISTS(SELECT 1 FROM baseline_holds h WHERE
-                      h.body=json_extract(CAST(a.invocation AS TEXT),'$.body_ref.body_id')))
-                 AND (a.state!='ADMITTED' OR COALESCE((SELECT due FROM read_schedule WHERE inv=a.inv),0)<=?) ORDER BY a.rowid LIMIT 1""",
-                (state, self.executor.clock.now().t),
-            ).fetchone()
-            if row:
-                try:
-                    action(row)
-                except Blocked as exc:
-                    self.executor.block(self.store.task(row["task"]), asdict(exc.gap))
-                return True
+            return True
+        if self._planner_completion():
+            return True
+        if self._attempt_step("REJECTED", self.executor.rejected) or self._attempt_step(
+            "VERIFY", self.executor.verify
+        ):
+            return True
         for row in db.execute(
             "SELECT id FROM tasks WHERE state IN ('PLANNING','ACTIVE') ORDER BY rowid"
         ):
@@ -102,23 +75,7 @@ class Driver:
                 if key not in self.pending:
                     self.pending[key] = self.planner.request(task)
                     return True
-                if not self.pending[key].done():
-                    continue
-                graph = self.pending.pop(key).result()
-                with self.store.transaction():
-                    if db.execute(
-                        "UPDATE tasks SET state='ACTIVE',graph=? WHERE id=? AND revision=? AND state='PLANNING'",
-                        (jcs_bytes(graph.encode()), *key),
-                    ).rowcount:
-                        db.execute(
-                            "INSERT INTO graphs VALUES(?,?,?)",
-                            (*key, jcs_bytes(graph.encode())),
-                        )
-                        db.executemany(
-                            "INSERT INTO nodes VALUES(?,?,?,'READY')",
-                            [(*key, n.id) for n in graph.nodes],
-                        )
-                return True
+                continue
             states = dict(
                 db.execute("SELECT node,state FROM nodes WHERE task=? AND rev=?", key)
             )
@@ -214,6 +171,133 @@ class Driver:
                 return True
         return False
 
+    def _reconcile_step(self, *, retry: bool) -> bool:
+        db = self.store.db
+        now = self.executor.clock.now().t
+        if self.executor.reconciler.cancel_step("READ", retry=retry):
+            return True
+        settling = db.execute(
+            """SELECT a.* FROM attempts a LEFT JOIN read_schedule s ON s.inv=a.inv
+            WHERE a.state IN ('CANCEL_SETTLING','CANCEL_FENCED') AND ((s.due IS NOT NULL)=?) AND COALESCE(s.due,0)<=? ORDER BY a.rowid LIMIT 1""",
+            (retry, now),
+        ).fetchone()
+        if settling:
+            self.executor.finish_cancel(settling)
+            return True
+        unknown = db.execute(
+            """SELECT a.* FROM attempts a LEFT JOIN read_schedule s ON s.inv=a.inv
+              WHERE a.state IN ('UNKNOWN','PENDING','CREATE_POSSIBLY_SENT','RECOVER') AND ((s.due IS NOT NULL)=?) AND COALESCE(s.due,0)<=?
+              ORDER BY a.rowid LIMIT 1""",
+            (retry, now),
+        ).fetchone()
+        if unknown:
+            self.executor.reconciler.lookup(unknown)
+            return True
+        required = db.execute(
+            """SELECT a.* FROM attempts a JOIN pending_execution_reads p ON p.inv=a.inv
+             LEFT JOIN read_schedule s ON s.inv=a.inv WHERE a.state='ADMITTED' AND ((s.due IS NOT NULL)=?) AND COALESCE(s.due,0)<=?
+             ORDER BY a.rowid LIMIT 1""",
+            (retry, now),
+        ).fetchone()
+        if required:
+            self.executor.read(required)
+            return True
+        return self._attempt_step("ADMITTED", self.executor.read, retry=retry)
+
+    def _deadline_step(self) -> bool:
+        db = self.store.db
+        for row in db.execute("""SELECT a.* FROM attempts a JOIN tasks t ON t.id=a.task
+                 WHERE a.state='FROZEN' AND t.state='ACTIVE' AND t.revision=a.rev ORDER BY a.rowid"""):
+            deadline = stamp(json.loads(row["invocation"])["start_deadline"])
+            if definitely_before(
+                self.executor.clock.now(), deadline, self.executor.clock
+            ):
+                continue
+            with self.store.transaction():
+                db.execute(
+                    "UPDATE attempts SET state='WITHDRAWN' WHERE inv=?", (row["inv"],)
+                )
+                db.execute(
+                    "UPDATE tasks SET state='BLOCKED',gap=? WHERE id=? AND state='ACTIVE'",
+                    (
+                        jcs_bytes(
+                            {
+                                "status": "BLOCKED",
+                                "reason": "start deadline no longer open",
+                            }
+                        ),
+                        row["task"],
+                    ),
+                )
+                self.store.queue_control(row["inv"], "REVOKE")
+                self.store.event(
+                    row["task"],
+                    "dispatch_denied",
+                    {
+                        "invocation_id": row["inv"],
+                        "reason": "start deadline no longer open",
+                    },
+                )
+            return True
+        return False
+
+    def _attempt_step(
+        self, state: str, action: Callable[[sqlite3.Row], None], *, retry: bool = False
+    ) -> bool:
+        db = self.store.db
+        row = db.execute(
+            """SELECT a.* FROM attempts a JOIN tasks t ON t.id=a.task
+             WHERE a.state=? AND a.rev=t.revision AND t.state='ACTIVE'
+             AND (a.state!='FROZEN' OR NOT EXISTS(SELECT 1 FROM inbox i WHERE i.task=a.task AND i.kind='event' AND i.processed=0))
+                 AND (a.state!='FROZEN' OR NOT EXISTS(SELECT 1 FROM baseline_holds h WHERE
+                  h.body=json_extract(CAST(a.invocation AS TEXT),'$.body_ref.body_id')))
+             AND (a.state!='ADMITTED' OR (EXISTS(SELECT 1 FROM read_schedule WHERE inv=a.inv)=? AND COALESCE((SELECT due FROM read_schedule WHERE inv=a.inv),0)<=?)) ORDER BY a.rowid LIMIT 1""",
+            (state, retry, self.executor.clock.now().t),
+        ).fetchone()
+        if row:
+            try:
+                action(row)
+            except Blocked as exc:
+                self.executor.block(self.store.task(row["task"]), asdict(exc.gap))
+            return True
+        return False
+
+    def _planner_completion(self) -> bool:
+        db = self.store.db
+        for key, ticket in self.pending.items():
+            task = self.store.task(key[0])
+            if task["revision"] != key[1] or task["state"] != "PLANNING":
+                self.pending.pop(key)
+                ticket.cancel()
+                with self.store.transaction():
+                    self.store.event(
+                        key[0],
+                        "stale_plan_discarded",
+                        {
+                            "revision": key[1],
+                            "current_revision": task["revision"],
+                            "state": task["state"],
+                        },
+                    )
+                return True
+            if ticket.done():
+                graph = self.pending.pop(key).result()
+                with self.store.transaction():
+                    if db.execute(
+                        "UPDATE tasks SET state='ACTIVE',graph=? WHERE id=? AND revision=? AND state='PLANNING'",
+                        (jcs_bytes(graph.encode()), *key),
+                    ).rowcount:
+                        db.execute(
+                            "INSERT INTO graphs VALUES(?,?,?)",
+                            (*key, jcs_bytes(graph.encode())),
+                        )
+                        db.executemany(
+                            "INSERT INTO nodes VALUES(?,?,?,'READY')",
+                            [(*key, n.id) for n in graph.nodes],
+                        )
+                return True
+        return False
+
     def reobserve(self, task_id: str) -> None:
         task = self.store.task(task_id)
         if task["state"] == "REOBSERVE":
@@ -244,12 +328,19 @@ class Driver:
                 if a is None or b is None or a.lower < b.upper:
                     return
                 report[predicate] = {"value": truth, "ref": obs.ref}
-            done = all(f["value"] == "TRUE" for f in report.values())
+            done = report[node.predicate]["value"] == "TRUE"
+            next_state = "ACTIVE"
+            if done and node.id == graph.terminal:
+                next_state = (
+                    "SUCCESS"
+                    if report[graph.goal_predicate]["value"] == "TRUE"
+                    else "REPLAN_REQUIRED"
+                )
             with self.store.transaction():
                 if self.store.db.execute(
                     "UPDATE tasks SET state=? WHERE id=? AND revision=? AND state='REOBSERVE'",
                     (
-                        "SUCCESS" if done and node.id == graph.terminal else "ACTIVE",
+                        next_state,
                         task_id,
                         task["revision"],
                     ),

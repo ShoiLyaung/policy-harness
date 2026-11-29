@@ -1,9 +1,11 @@
 import json
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
+from functools import wraps
 from pathlib import Path
+from typing import Concatenate, ParamSpec, TypeVar
 
 from ..canonical import jcs_bytes, sha256_digest
 from ..contracts.errors import LocalContractError
@@ -12,6 +14,22 @@ from ..model import Wire
 from ..runtime import IdSource
 from ..s1.client import AdmissionRecord, Execution, InvocationLookup
 from .schema import DDL
+
+P = ParamSpec("P")
+T = TypeVar("T")
+
+
+def _write(
+    method: Callable[Concatenate["Store", P], T],
+) -> Callable[Concatenate["Store", P], T]:
+    @wraps(method)
+    def wrapped(store: "Store", /, *args: P.args, **kwargs: P.kwargs) -> T:
+        if store.db.in_transaction:
+            return method(store, *args, **kwargs)
+        with store.transaction():
+            return method(store, *args, **kwargs)
+
+    return wrapped
 
 
 class Store:
@@ -34,6 +52,7 @@ class Store:
             self.db.rollback()
             raise
 
+    @_write
     def new(self, kind: str) -> str:
         while True:
             candidate = self.ids.new(kind)
@@ -42,12 +61,14 @@ class Store:
             ).rowcount:
                 return candidate
 
+    @_write
     def event(self, task: str, kind: str, data: Wire) -> None:
         self.db.execute(
             "INSERT INTO task_events(task,kind,data) VALUES(?,?,?)",
             (task, kind, jcs_bytes(data)),
         )
 
+    @_write
     def next_sequence(self, producer: str, boot: str) -> int:
         # Existing databases used the event offset for sequence allocation.
         self.db.execute(
@@ -62,6 +83,7 @@ class Store:
         ).fetchone()
         return int(row[0])
 
+    @_write
     def queue_control(self, inv: str, operation: str) -> None:
         self.db.execute(
             """INSERT INTO brief_controls VALUES(?,?) ON CONFLICT(inv) DO UPDATE
@@ -106,6 +128,18 @@ class Store:
                 ).fetchone()
                 if frozen and sha256_digest(json.loads(frozen[0])) != digest:
                     raise LocalContractError("conflicting frozen invocation")
+            elif original := self.db.execute(
+                """SELECT a.execution FROM cancel_intents c JOIN attempts a ON a.inv=c.inv
+                        WHERE c.key=?""",
+                (key,),
+            ).fetchone():
+                expected = {
+                    "protocol_version": "1.0.0",
+                    "execution_id": original[0],
+                    "idempotency_key": key,
+                }
+                if doc != expected:
+                    raise LocalContractError("conflicting frozen cancellation")
             self.db.execute(
                 "INSERT INTO mutation_requests VALUES(?,?,?,?,?)",
                 (request.op, key, inv, digest, request.body),
@@ -119,6 +153,7 @@ class Store:
         if row is None or (row[0] is not None and row[0] != handle):
             raise ValueError("conflicting invocation mapping")
 
+    @_write
     def apply_admission(self, inv: str, reply: Valid[AdmissionRecord]) -> None:
         if reply.op != "createExecution" or reply.value["invocation_id"] != inv:
             raise ValueError("uncorrelated admission")
@@ -133,6 +168,7 @@ class Store:
             (record["status"], record.get("execution_id"), inv),
         )
 
+    @_write
     def apply_lookup(self, inv: str, reply: Valid[InvocationLookup]) -> None:
         doc = reply.value
         if reply.op != "lookupInvocation" or doc["invocation_id"] != inv:
@@ -148,12 +184,18 @@ class Store:
                 (doc["status"], doc.get("execution_id"), inv),
             )
 
+    @_write
+    def schedule_read(self, inv: str, due: int) -> None:
+        self.db.execute("INSERT OR REPLACE INTO read_schedule VALUES(?,?)", (inv, due))
+
+    @_write
     def enqueue_cancel(self, inv: str, cause: str) -> None:
         self.db.execute(
             "INSERT OR IGNORE INTO cancel_intents(key,inv,cause,state) VALUES(?,?,?,'QUEUED')",
             (self.new("cancel"), inv, cause),
         )
 
+    @_write
     def apply_execution(self, inv: str, reply: Valid[Execution]) -> None:
         doc = reply.value
         if (

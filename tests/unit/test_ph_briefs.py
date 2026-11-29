@@ -6,9 +6,10 @@ def test_briefs_refresh_handle_and_end(rig):
     r = rig
     while not r.provider.activations:
         assert r.driver.step()
+    r.provider.auto_finish = False
     initial = r.monitor.messages[0]
     r.clock.advance(r.executor.briefs.period_ns)
-    assert r.driver.step()
+    assert r.driver.step() and r.driver.step()
     refresh = r.monitor.messages[-1]
     assert refresh["phase"]["execution_id"] and refresh["sent_at"] != initial["sent_at"]
     assert (
@@ -16,6 +17,8 @@ def test_briefs_refresh_handle_and_end(rig):
         == refresh["content_digest"]
         == brief_content_digest(refresh)
     )
+    r.provider.auto_finish = True
+    r.clock.advance(10_000_000)
     r.driver.run_until_idle()
     assert r.monitor.messages[-1]["operation"] == "END"
 
@@ -64,7 +67,8 @@ def test_briefs_restart_finishes_ended_phase(rig):
     assert [m.get("operation") for m in r.monitor.messages] == [None, "END"]
 
 
-def test_first_push_time_and_lease_recheck(rig):
+@pytest.mark.parametrize("slow_boundary", ["first_push", "send_intent_commit"])
+def test_first_push_time_and_lease_recheck(rig, slow_boundary):
     import json
 
     from .test_ph_reconcile import frozen
@@ -78,9 +82,13 @@ def test_first_push_time_and_lease_recheck(rig):
 
     def delay_once(raw):
         push(raw)
-        if len(r.monitor.messages) == 1:
+        if slow_boundary == "first_push" and len(r.monitor.messages) == 1:
             r.clock.advance(20)
 
+    if slow_boundary == "send_intent_commit":
+        r.executor.crash = lambda point: (
+            r.clock.advance(20) if point == "after_send_intent" else None
+        )
     r.monitor.push = delay_once
     r.driver.step()
     first, second = r.monitor.messages

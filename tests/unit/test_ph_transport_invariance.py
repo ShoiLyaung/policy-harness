@@ -68,9 +68,10 @@ def test_transport_invariance_exhaustive(rig):
                         handle,
                         None,
                     ), (op, when, status, suppress)
-    db.execute("DELETE FROM read_schedule")
-    db.execute("DELETE FROM cancel_intents")
-    db.execute("UPDATE attempts SET state='UNKNOWN',execution=NULL,latest=NULL")
+    with r.store.transaction():
+        db.execute("DELETE FROM read_schedule")
+        db.execute("DELETE FROM cancel_intents")
+        db.execute("UPDATE attempts SET state='UNKNOWN',execution=NULL,latest=NULL")
     assert state(r) == ("UNKNOWN", None, None)
     r.driver.step()
     assert state(r)[:2] == ("ADMITTED", eid)
@@ -158,7 +159,8 @@ def test_transport_invariance_seeded_workflows(rig, monkeypatch):
             if faults:
                 r.provider.inject("cancelExecution", "after", faults[0])
             r.executor.reconciler.cancel_step()
-            db.execute("UPDATE cancel_intents SET due=0")
+            with r.store.transaction():
+                db.execute("UPDATE cancel_intents SET due=0")
             r.executor.reconciler.cancel_step()
             r.provider.auto_finish = True
             now = replace(now, t=now.t + 20_000_000)

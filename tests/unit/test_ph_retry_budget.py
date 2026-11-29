@@ -121,7 +121,6 @@ def exercise_f01b(r, example, attach_inbox, receipt_first):
     assert not budgets.consider(r.task, second["event_id"])
     r.changes[second["event_id"]] = evidence
     assert budgets.consider(r.task, second["event_id"])
-    assert not budgets.consider(r.task, second["event_id"])
     r.driver.run_until_idle()
     assert r.store.task(r.task)["state"] == "SUCCESS"
     return second
@@ -164,3 +163,60 @@ def test_retry_budget_non_grace_failure(rig_factory, attach_inbox, example, fail
         r.provider.activations == 1
         and not r.store.db.execute("SELECT * FROM retry_budgets").fetchone()
     )
+
+
+def test_duplicate_change_evidence_and_idempotent_budget_denial(
+    rig_factory, attach_inbox, example
+):
+    from policy_harness.plan import PlanGraph, PlanNode
+
+    r = rig_factory(
+        lambda _: {
+            "primary": PlanGraph(
+                (
+                    PlanNode(
+                        "acquire",
+                        "tvla.acquire_object",
+                        "sim/acquire@1",
+                        {"target_id": "cup.red"},
+                    ),
+                ),
+                "acquire",
+                "sim/acquire@1",
+            )
+        }
+    )
+    setup_retry(r, attach_inbox)
+    first, row = unarmed(r, example, first=True)
+    b = budget(r, row, limit=0)
+    r.changes[first["event_id"]] = changed(r, first, row)
+    assert b.consider(r.task, first["event_id"]) and r.driver.step()
+    second, row = unarmed(r, example, first=False)
+    identity = second["event_id"]
+    assert not b.consider(r.task, identity)
+    restart(r)
+    attach_inbox(r, r.inputs)
+    b = budget(r, row, limit=0)
+    assert not b.consider(r.task, identity)
+    logs = r.api.stream_task_events("user", r.task)
+    for kind in ("budget_exhausted", "dispatch_denied"):
+        assert (
+            len(
+                [
+                    e
+                    for e in logs
+                    if e["kind"] == kind and e["data"].get("event_id") == identity
+                ]
+            )
+            == 1
+        )
+    r.changes[identity] = changed(
+        r, second, row
+    )  # new failure, previously spent observation and producer sequence
+    assert not b.consider(r.task, identity)
+    denial = r.api.stream_task_events("user", r.task)[-1]
+    assert (
+        denial["kind"] == "change_evidence_denied"
+        and denial["data"]["reason"] == "duplicate_change_evidence"
+    )
+    assert r.store.task(r.task)["state"] == "REPLAN_REQUIRED"

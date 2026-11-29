@@ -68,10 +68,7 @@ class Reconciler:
         self.prior_grants = prior_grants
 
     def defer(self, inv: str) -> None:
-        self.store.db.execute(
-            "INSERT OR REPLACE INTO read_schedule VALUES(?,?)",
-            (inv, self.clock.now().t + 10_000_000),
-        )
+        self.store.schedule_read(inv, self.clock.now().t + 10_000_000)
 
     def lookup(self, row: sqlite3.Row) -> None:
         inv = json.loads(row["invocation"])
@@ -115,6 +112,7 @@ class Reconciler:
                         "UPDATE attempts SET state='ABSENCE_PROVEN' WHERE inv=?",
                         (identity,),
                     )
+                    self.store.queue_control(identity, "END")
                     self.store.db.execute(
                         "UPDATE tasks SET state='REOBSERVE' WHERE id=? AND revision=? AND state='ACTIVE'",
                         (row["task"], row["rev"]),
@@ -122,13 +120,15 @@ class Reconciler:
                 else:
                     self.defer(identity)
 
-    def cancel_step(self) -> bool:
+    def cancel_step(
+        self, lane: str | None = None, *, retry: bool | None = None
+    ) -> bool:
         db = self.store.db
         row = db.execute(
             """SELECT c.*,a.execution,a.invocation,a.task FROM cancel_intents c
-            JOIN attempts a ON a.inv=c.inv WHERE a.execution IS NOT NULL AND c.state!='DONE' AND c.due<=?
+            JOIN attempts a ON a.inv=c.inv WHERE a.execution IS NOT NULL AND c.state!='DONE' AND c.due<=? AND (? IS NULL OR c.state=?) AND (? IS NULL OR (c.due>0)=?)
             ORDER BY c.rowid LIMIT 1""",
-            (self.clock.now().t,),
+            (self.clock.now().t, lane, lane, retry, retry),
         ).fetchone()
         if row is None:
             return False

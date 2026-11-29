@@ -7,15 +7,22 @@ from .fakes.s0 import FakeS0
 
 # Keep ownership explicit for reviewers and ensure each referenced test is collectable.
 INDEX = {
-    "I1": ("test_ph_reconcile", "test_reconcile_absence_requires_fresh_complete_read"),
-    "I2": ("test_ph_scn_a02", "test_f02b_partial_clearance_before_reuse"),
-    "I3": ("test_ph_outbox", "test_outbox_conflicting_scope_stays_fenced"),
-    "I4": ("test_ph_scn_a01", "test_a01_normal"),
-    "I5": ("test_ph_scn_a02", "test_a02_stale_terminal_cannot_commit"),
-    "I6": ("test_ph_registry_resolver", "test_registry_resolver_evidence_gate"),
-    "I7": ("test_ph_registry_resolver", "test_registry_resolver_generic_dispatch"),
-    "I8": ("test_ph_interrupt_isolation", "test_interrupt_isolation_stalled_planner"),
-    "I9": ("test_ph_reconcile", "test_reconcile_create_identity_and_cancel_merge"),
+    "I1": (
+        ("test_ph_reconcile", "test_reconcile_absence_requires_fresh_complete_read"),
+    ),
+    "I2": (("test_ph_scn_a02", "test_f02b_partial_clearance_before_reuse"),),
+    "I3": (("test_ph_outbox", "test_outbox_conflicting_scope_stays_fenced"),),
+    "I4": (
+        ("test_ph_scn_a01", "test_a01_normal"),
+        ("test_ph_registry_resolver", "test_handoff_rejects_unusable_token"),
+    ),
+    "I5": (("test_ph_scn_a02", "test_a02_stale_terminal_cannot_commit"),),
+    "I6": (("test_ph_registry_resolver", "test_registry_resolver_evidence_gate"),),
+    "I7": (("test_ph_registry_resolver", "test_registry_resolver_generic_dispatch"),),
+    "I8": (
+        ("test_ph_interrupt_isolation", "test_interrupt_isolation_stalled_planner"),
+    ),
+    "I9": (("test_ph_reconcile", "test_reconcile_create_identity_and_cancel_merge"),),
 }
 EXTERNAL = {
     "I3": FakeS0.reserve,
@@ -24,10 +31,14 @@ EXTERNAL = {
 }
 
 
+def test_invariant_index_complete():
+    assert set(INDEX) == {f"I{n}" for n in range(1, 10)}
+
+
 @pytest.mark.parametrize("invariant", list(INDEX))
 def test_invariant_index(invariant):
-    module, name = INDEX[invariant]
-    assert callable(getattr(import_module("." + module, __package__), name))
+    for module, name in INDEX[invariant]:
+        assert callable(getattr(import_module("." + module, __package__), name))
     if invariant in EXTERNAL:
         print(invariant, "M1 不验证", EXTERNAL[invariant])
         assert EXTERNAL[invariant]

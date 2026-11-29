@@ -65,7 +65,7 @@ def interrupt(r, example):
     obs, event = r.monitor.publish(obs), r.monitor.publish(event)
     r.inputs.confirmations[r.task] = corrected(r)
     r.inbox.ingest(r.task, "monitor.local", event)
-    assert r.store.task(r.task)["state"] == "FENCED"
+    assert r.store.task(r.task)["state"] == "ACTIVE"
     assert not r.inbox.complete_resync(r.task)
     r.inbox.ingest(r.task, "monitor.local", obs)
     r.inbox.ingest(r.task, "monitor.local", event)
@@ -289,12 +289,14 @@ def test_f02c_live_blue_refresh(a02_factory, example):
         "SELECT 1 FROM attempts WHERE node='new' AND state='ADMITTED'"
     ).fetchone():
         assert r.driver.step()
+    r.provider.auto_finish = False
+    r.driver.step()
     initial = r.monitor.messages[-1]
     r.monitor.reboot(r.clock)
     r.monitor.receive(old)
     before = len(r.monitor.messages)
     r.clock.advance(r.executor.briefs.period_ns)
-    assert r.driver.step()
+    assert r.driver.step() and r.driver.step()
     refresh = r.monitor.messages[-1]
     r.registry.contracts.validate("./schemas/monitoring-brief.schema.json", refresh)
     for k in ("issued_at", "command_seq", "brief_id", "content_digest"):
@@ -317,5 +319,7 @@ def test_f02c_live_blue_refresh(a02_factory, example):
     assert all(
         m["phase"].get("execution_id") != red for m in r.monitor.messages[before:]
     )
+    r.provider.auto_finish = True
+    r.clock.advance(10_000_000)
     r.driver.run_until_idle()
     assert r.store.task(r.task)["state"] == "SUCCESS"

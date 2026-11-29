@@ -166,37 +166,63 @@ class RetryBudgets:
                 stamp(event["observed_at"]), change.captured, self.executor.clock
             )
             and is_fresh(change.captured, 250_000_000, self.executor.clock)
-            and not db.execute(
-                """SELECT 1 FROM condition_changes WHERE observation=? OR
-                                   (producer=? AND boot=? AND seq=?)""",
+        )
+        if (
+            changed
+            and change is not None
+            and db.execute(
+                """SELECT 1 FROM condition_changes WHERE observation=?
+            OR (producer=? AND boot=? AND seq=?)""",
                 (change.observation_id, change.producer, change.boot, change.sequence),
             ).fetchone()
-        )
-        if not changed and (
-            used >= rule.max_same or failure["failure"] != "GRACE_EXPIRED"
         ):
             with self.store.transaction():
                 self.store.event(
                     task_id,
-                    "budget_exhausted",
+                    "change_evidence_denied",
                     {
-                        "used": used,
-                        "limit": rule.max_same,
-                        "policy": rule.ref,
-                        "condition": fp,
-                        "failure": failure["failure"],
                         "event_id": event_id,
+                        "observation_id": change.observation_id,
+                        "reason": "duplicate_change_evidence",
                     },
                 )
-                self.store.event(
-                    task_id, "dispatch_denied", {"condition": fp, "event_id": event_id}
-                )
+            return False
+        if not changed and (
+            used >= rule.max_same or failure["failure"] != "GRACE_EXPIRED"
+        ):
+            with self.store.transaction():
+                if not db.execute(
+                    """UPDATE tasks SET state='REPLAN_REQUIRED' WHERE id=? AND revision=?
+                           AND state IN ('FENCED','REPLAN_REQUIRED')""",
+                    (task_id, task["revision"]),
+                ).rowcount:
+                    return False
+                previous = db.execute(
+                    """SELECT 1 FROM task_events WHERE task=? AND kind='budget_exhausted'
+                      AND json_extract(CAST(data AS TEXT),'$.event_id')=? AND json_extract(CAST(data AS TEXT),'$.condition')=?""",
+                    (task_id, event_id, fp),
+                ).fetchone()
+                if previous is None:
+                    self.store.event(
+                        task_id,
+                        "budget_exhausted",
+                        {
+                            "used": used,
+                            "limit": rule.max_same,
+                            "policy": rule.ref,
+                            "condition": fp,
+                            "failure": failure["failure"],
+                            "event_id": event_id,
+                        },
+                    )
+                    self.store.event(
+                        task_id,
+                        "dispatch_denied",
+                        {"condition": fp, "event_id": event_id},
+                    )
                 db.execute(
                     "UPDATE nodes SET state='FAILED' WHERE task=? AND rev=? AND node=?",
                     (task_id, task["revision"], node_id),
-                )
-                db.execute(
-                    "UPDATE tasks SET state='REPLAN_REQUIRED' WHERE id=?", (task_id,)
                 )
             return False
         if db.execute(
