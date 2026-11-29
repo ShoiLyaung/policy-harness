@@ -124,6 +124,15 @@ class BriefScheduler:
             tx.event(a["task"], "brief_delivery", message)
         self.sink.push(payload)
 
+    def revoke_frozen(self) -> bool:
+        a = self.store.one(
+            "SELECT a.* FROM attempts a JOIN outbox o USING(inv) JOIN briefs b USING(inv) "
+            "WHERE o.frozen=1 AND b.state='ACTIVE' ORDER BY a.rowid LIMIT 1"
+        )
+        if a:
+            self.deliver(a, "REVOKE")
+        return a is not None
+
     def tick(self) -> bool:
         row = self.store.one(
             "SELECT a.* FROM attempts a JOIN briefs b USING(inv) JOIN outbox o USING(inv) "

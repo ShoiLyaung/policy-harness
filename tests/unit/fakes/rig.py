@@ -9,12 +9,15 @@ from policy_harness.contracts.operations import Operations
 from policy_harness.contracts.registry import ContractRegistry
 from policy_harness.driver import Driver
 from policy_harness.executor import Executor
+from policy_harness.inbox import Inbox
 from policy_harness.plan import FixedPlanner, PlanGraph, PlanNode
+from policy_harness.recovery import AttestationVerifier
 from policy_harness.registry import Registry
 from policy_harness.resolver import Resolver
 from policy_harness.s1.client import CoreExecutionClient
 from policy_harness.store import Store
 
+from .inputs import FakeAuthoritativeInputs
 from .monitor import FakeMonitor
 from .s0 import FakeS0
 from .s1 import FakeS1
@@ -48,6 +51,7 @@ class Rig:
         )
         self.s1 = FakeS1(self.s0, self.world, self.cards, clock)
         self.monitor = FakeMonitor()
+        self.inputs = FakeAuthoritativeInputs()
         needs = [n for c in cards for n in c["monitoring_requirements"]["needs"]]
         self.auth = DeploymentAuthorization(
             frozenset(
@@ -87,6 +91,17 @@ class Rig:
             self.store, self.resolver, self.briefs, self.client, self.world, self.clock
         )
         self.driver = Driver(self.executor, self.planner, self.s0)
+        self.driver.recovery.attest = AttestationVerifier(
+            {(self.s0.body_ref["body_id"], "s0.local"): self.s0.signer.public_key()}
+        )
+        self.inbox = Inbox(
+            self.store,
+            self.contracts,
+            self.monitor,
+            self.inputs,
+            {"monitor.local": "MONITOR", "s0.local": "S0"},
+        )
+        self.driver.inbox = self.inbox
         self.api = CoreAPI(self.store)
 
     def start(self):

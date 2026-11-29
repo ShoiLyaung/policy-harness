@@ -19,6 +19,7 @@ class FakeWorld:
         self.occluded = False
         self.observed = 0
         self.baseline = True
+        self.path_clear = True
 
     def fact(self, value):
         self.observed += 1
@@ -34,6 +35,7 @@ class FakeWorld:
             p: self.fact("TRUE" if ok else "FALSE")
             for p, ok in {
                 "generic/identified@1": True,
+                "core/path_clear@1": self.path_clear,
                 "generic/reachable@1": True,
                 "generic/contact_evidence_available@2": self.baseline,
                 "generic/retention_valid@1": self.held is not None,
@@ -70,6 +72,9 @@ class FakeWorld:
         if self.occluded:
             return self.fact("UNKNOWN")
         observed = {
+            "core/empty_hand@1": self.held is None,
+            "core/holding@1": self.held is not None,
+            "core/path_clear@1": self.held is None,
             "sim/located@1": target in self.entities,
             "sim/clear@1": self.held is None and self.pose == "clear",
             "sim/held@1": self.held == target,

@@ -1,5 +1,8 @@
+import base64
 from copy import deepcopy
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from policy_harness.canonical import jcs_bytes
 from policy_harness.model import stamp
 
 
@@ -11,6 +14,8 @@ class FakeS0:
         self.generation = 0
         self.claims, self.records, self.tokens, self.protected = {}, {}, {}, {}
         self.activations = []
+        self.signer = Ed25519PrivateKey.generate()
+        self.clearances = []
 
     def history(self, record_ref):
         return deepcopy(self.records.get(record_ref))
@@ -41,6 +46,7 @@ class FakeS0:
             "controller_epoch": self.controller_epoch,
             "protection_epoch": self.protection_epoch,
             "boot_fenced": False,
+            "recovery_clearances": deepcopy(self.clearances),
             "measured_state_ref": "state.current",
             "resources": rows,
         }
@@ -147,3 +153,27 @@ class FakeS0:
                 "controller_epoch": self.controller_epoch,
             },
         }
+
+    def clear(self, eid, resources):
+        snap = self.snapshot()
+        receipt = {
+            "record_ref": "clear." + str(len(self.clearances)),
+            "fault_record_ref": "s0.record." + eid,
+            "execution_id": eid,
+            "cleared_resource_ids": list(resources),
+            "cleared_at": stamp(self.clock.now()),
+            "controller_epoch": self.controller_epoch,
+            "protection_epoch": self.protection_epoch,
+        }
+        body = {
+            "body_ref": self.body_ref,
+            "source": snap["source"],
+            "clearance": receipt,
+        }
+        receipt["attestation"] = base64.urlsafe_b64encode(
+            self.signer.sign(jcs_bytes(body))
+        ).decode()
+        self.clearances.append(receipt)
+        for rid in resources:
+            self.protected.pop(rid, None)
+        return receipt

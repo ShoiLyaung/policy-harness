@@ -83,6 +83,14 @@ class Resolver:
             body["body_id"], body["profile_revision"], card["schema_digest"]
         ):
             return blocked("resolver/unauthorized", "UNAUTHORIZED")
+        for gate in node.gates:
+            measured = ctx.proofs.get(gate)
+            if (
+                measured is None
+                or measured.value != "TRUE"
+                or not measured.usable(self.clock, self.age_ms)
+            ):
+                return blocked("resolver/gate_evidence")
         semantics = card["semantics"]
         if card["interaction"] != "EXECUTION" or semantics["composition"] not in (
             "ATOMIC",

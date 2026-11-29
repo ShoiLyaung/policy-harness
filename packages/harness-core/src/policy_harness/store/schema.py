@@ -35,6 +35,14 @@ CREATE TABLE IF NOT EXISTS observations(task TEXT, rev INTEGER, id TEXT, payload
  PRIMARY KEY(task,rev,id));
 CREATE TABLE IF NOT EXISTS resource_fences(body TEXT, rid TEXT, cause TEXT, PRIMARY KEY(body,rid,cause));
 CREATE TABLE IF NOT EXISTS verifications(id TEXT PRIMARY KEY, task TEXT, rev INTEGER, subject TEXT, payload BLOB);
+CREATE TABLE IF NOT EXISTS inbox(producer TEXT,boot TEXT,seq INTEGER,task TEXT REFERENCES tasks,kind TEXT,uid TEXT,payload BLOB,processed INTEGER,
+ PRIMARY KEY(producer,boot,seq));
+CREATE TABLE IF NOT EXISTS producer_cursors(producer TEXT,boot TEXT,seq INTEGER,PRIMARY KEY(producer,boot));
+CREATE TABLE IF NOT EXISTS resync_checkpoints(id TEXT PRIMARY KEY,task TEXT REFERENCES tasks,rev INTEGER,producer TEXT,boot TEXT,old_cursor INTEGER,
+ baseline INTEGER,high_water INTEGER,processed INTEGER,state TEXT,evidence BLOB);
+CREATE UNIQUE INDEX IF NOT EXISTS open_checkpoint ON resync_checkpoints(producer,boot) WHERE state='OPEN';
+CREATE TABLE IF NOT EXISTS clearances(eid TEXT,fault TEXT,rid TEXT,controller INTEGER,protection INTEGER,record TEXT,
+ PRIMARY KEY(eid,fault,rid,controller,protection));
 CREATE TABLE IF NOT EXISTS task_events(seq INTEGER PRIMARY KEY AUTOINCREMENT, task TEXT, kind TEXT, payload BLOB);
 CREATE INDEX IF NOT EXISTS task_event_page ON task_events(task,seq);
 CREATE TABLE IF NOT EXISTS trace(seq INTEGER PRIMARY KEY AUTOINCREMENT, task TEXT, kind TEXT, payload BLOB);

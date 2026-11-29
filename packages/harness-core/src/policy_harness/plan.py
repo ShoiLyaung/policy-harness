@@ -15,6 +15,7 @@ class PlanNode:
     depends: tuple[str, ...] = ()
     one_of: tuple[str, ...] = ()
     condition: str = ""
+    gates: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

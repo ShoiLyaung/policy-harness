@@ -9,9 +9,11 @@ from .canonical import jcs_bytes
 from .contracts.operations import Correlation, Valid
 from .evidence import S0AuthorityReader, historical_join
 from .executor import Executor
+from .inbox import Inbox
 from .model import Document
 from .plan import PlanGraph, Planner, PlanNode, Snapshot
 from .reconcile import Reconciler
+from .recovery import Recovery
 from .verifier import Verifier
 
 
@@ -28,6 +30,8 @@ class Driver:
         self.verifier = Verifier(self.clock)
         self.poll_ns = poll_ns
         self.reconciler = Reconciler(executor, poll_ns)
+        self.recovery = Recovery(executor, authority)
+        self.inbox: Inbox | None = None
         self.tickets: dict[tuple[str, int], Future[PlanGraph]] = {}
 
     def plan(self) -> bool:
@@ -78,11 +82,48 @@ class Driver:
             for r in nodes:
                 n = PlanNode(**json.loads(r["definition"]))
                 if (
-                    r["state"] == "READY"
-                    and set(n.depends) <= done
-                    and (not n.one_of or set(n.one_of) & done)
-                    and self.executor.prepare(t, n)
+                    r["state"] != "READY"
+                    or not set(n.depends) <= done
+                    or (n.one_of and not done.intersection(n.one_of))
                 ):
+                    continue
+                if not n.capability:
+                    if not self.recovery.settled(t["task"], t["rev"] - 1):
+                        continue
+                    with self.store.transaction() as tx:
+                        tx.db.execute(
+                            "UPDATE nodes SET state='SUCCESS' WHERE task=? AND rev=? AND node=?",
+                            (t["task"], t["rev"], n.id),
+                        )
+                        tx.event(
+                            t["task"],
+                            "reconciled",
+                            {"revision": t["rev"], "node": n.id},
+                        )
+                    return True
+                if n.condition:
+                    fact = self.executor.world.measure(
+                        t["task"], t["rev"], n.condition, n.params
+                    )
+                    if (
+                        not fact.usable(self.clock, self.verifier.age_ms)
+                        or fact.value != "TRUE"
+                    ):
+                        continue
+                    siblings = {
+                        other
+                        for join in nodes
+                        for choices in [json.loads(join["definition"])["one_of"]]
+                        if n.id in choices
+                        for other in choices
+                        if other != n.id
+                    }
+                    with self.store.transaction() as tx:
+                        tx.db.executemany(
+                            "UPDATE nodes SET state='SKIPPED' WHERE task=? AND rev=? AND node=? AND state='READY'",
+                            [(t["task"], t["rev"], sib) for sib in siblings],
+                        )
+                if self.executor.prepare(t, n):
                     return True
         return False
 
@@ -134,7 +175,8 @@ class Driver:
         self.executor.resolver.registry.contracts.compile(
             pinned["result_schema"]
         ).validate(execution["result"].get("outputs", {}))
-        joined = historical_join(execution, self.authority)
+        settled = self.recovery.inspect(a, execution)
+        joined = settled and historical_join(execution, self.authority)
         node = PlanNode(**json.loads(a["definition"]))
         current = a["current_rev"] == a["rev"] and a["task_state"] == "ACTIVE"
         verdict = self._verification(
@@ -160,6 +202,11 @@ class Driver:
                 intent,
             )
         with self.store.transaction() as tx:
+            guard = self.store.one(
+                "SELECT 1 FROM tasks WHERE task=? AND rev=? AND state='ACTIVE'",
+                (a["task"], a["rev"]),
+            )
+            current = current and guard is not None
             if verdict != "UNKNOWN" or not current:
                 tx.db.execute(
                     "UPDATE attempts SET state='CLOSED' WHERE inv=?", (a["inv"],)
@@ -252,7 +299,11 @@ class Driver:
 
     def step(self) -> bool:
         return (
-            self.reconciler.step()
+            (self.inbox is not None and self.inbox.step())
+            or self.executor.briefs.revoke_frozen()
+            or self.recovery.step()
+            or (self.inbox is not None and self.inbox.complete_gap(self.recovery))
+            or self.reconciler.step()
             or self.reconciler.cancel()
             or self.rejected()
             or self.poll()

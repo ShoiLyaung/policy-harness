@@ -22,6 +22,13 @@ def graph(case, cards, target, revision=1):
         if row.get("graph_revision", "rev1") != f"rev{revision}":
             continue
         name = phases[row["phase"]]["capability"]
+        if row["composition"] == "S2_INTERNAL":
+            nodes.append(
+                PlanNode(
+                    row["id"], "", {}, "core/reconciled@1", tuple(row["depends_on"])
+                )
+            )
+            continue
         card = next(
             c for c in cards.values() if c["capability_id"].split(".")[-1] == name
         )
@@ -33,8 +40,13 @@ def graph(case, cards, target, revision=1):
                 row["id"],
                 card["capability_id"],
                 params,
-                EFFECTS[name],
+                EFFECTS.get(name, "sim/supported@1"),
                 tuple(row["depends_on"]),
+                tuple(row.get("depends_on_one_of", [])),
+                {"retreat": "core/empty_hand@1", "restore": "core/holding@1"}.get(
+                    row["id"], ""
+                ),
+                ("core/path_clear@1",) if row["id"] == "retreat" else (),
             )
         )
     return PlanGraph(tuple(nodes), nodes[-1].id)
