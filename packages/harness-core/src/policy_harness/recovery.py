@@ -169,6 +169,24 @@ class Recovery:
                         "DELETE FROM resource_fences WHERE body=? AND rid=? AND cause=?",
                         key,
                     )
+                if usable and d:
+                    terminal_row = next(
+                        row for row in hist["resources"] if row["resource_id"] == rid
+                    )
+                    tx.db.execute(
+                        "INSERT INTO handoffs VALUES(?,?,?,?,?,?,?) ON CONFLICT(body,profile,rid) DO UPDATE SET "
+                        "controller=excluded.controller,generation=excluded.generation,token=excluded.token,source=excluded.source "
+                        "WHERE (excluded.controller,excluded.generation) >= (handoffs.controller,handoffs.generation)",
+                        (
+                            inv["body_ref"]["body_id"],
+                            inv["body_ref"]["profile_revision"],
+                            rid,
+                            result["quiescence"]["controller_epoch"],
+                            terminal_row["final_generation"],
+                            d.get("maintained_token"),
+                            hist["record_id"],
+                        ),
+                    )
                 if usable:
                     for applied in self.store.rows(
                         "SELECT payload FROM inbox WHERE kind='protection' AND task=?",

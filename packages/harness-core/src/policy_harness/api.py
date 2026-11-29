@@ -6,8 +6,9 @@ from .store import Store
 
 
 class CoreAPI:
-    def __init__(self, store: Store) -> None:
+    def __init__(self, store: Store, default_body: str | None = None) -> None:
         self.store = store
+        self.default_body = default_body
 
     def submit_task(
         self,
@@ -15,9 +16,10 @@ class CoreAPI:
         client_request_id: str,
         intent: Document,
         *,
-        body: str,
+        body: str | None = None,
         limits: Document | None = None,
     ) -> TaskAccepted:
+        body = self.default_body if body is None else body
         if not principal or not client_request_id or not body:
             raise ValueError("principal, request ID and body are required")
         digest = sha256_digest([intent, body, limits or {}])
@@ -45,8 +47,9 @@ class CoreAPI:
         return TaskAccepted(task)
 
     def query_task(
-        self, principal: str, task: str, *, min_revision: int = 0
+        self, principal: str, task_id: str, *, min_revision: int = 0
     ) -> Document | RevisionPending:
+        task = task_id
         row = self.store.one(
             "SELECT * FROM tasks WHERE task=? AND principal=?", (task, principal)
         )
@@ -71,6 +74,20 @@ class CoreAPI:
                 }
                 for n in nodes
             ],
+            "attempts": [
+                dict(a)
+                for a in self.store.rows(
+                    "SELECT inv,eid,rev,node,number,state,view,admission FROM attempts WHERE task=? ORDER BY rowid",
+                    (task,),
+                )
+            ],
+            "effects": [
+                json.loads(v[0])
+                for v in self.store.rows(
+                    "SELECT payload FROM verifications WHERE task=? AND rev=? ORDER BY rowid",
+                    (task, row["rev"]),
+                )
+            ],
             "fences": [
                 dict(f)
                 for f in self.store.rows(
@@ -79,7 +96,8 @@ class CoreAPI:
             ],
         }
 
-    def cancel_task(self, principal: str, task: str, client_request_id: str) -> str:
+    def cancel_task(self, principal: str, task_id: str, client_request_id: str) -> str:
+        task = task_id
         self.query_task(principal, task)
         with self.store.transaction() as tx:
             prior = self.store.one(
@@ -105,8 +123,10 @@ class CoreAPI:
         return "REGISTERED"
 
     def stream_task_events(
-        self, principal: str, task: str, cursor: int = 0
+        self, principal: str, task_id: str, cursor: int | None = None
     ) -> tuple[list[Document], int]:
+        task = task_id
+        cursor = cursor or 0
         self.query_task(principal, task)
         rows = self.store.rows(
             "SELECT * FROM task_events WHERE task=? AND seq>? ORDER BY seq LIMIT 100",

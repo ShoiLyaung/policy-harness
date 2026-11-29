@@ -59,6 +59,15 @@ class Tx:
             "INSERT OR REPLACE INTO body_snapshots VALUES(?,?)",
             (a["inv"], jcs_bytes(value["core_evidence"])),
         )
+        if (
+            a["admission"] in ("ADMITTED", "REJECTED")
+            and value["status"] != a["admission"]
+        ):
+            self.db.execute(
+                "UPDATE attempts SET view='QUARANTINED' WHERE inv=?", (a["inv"],)
+            )
+            self.event(a["task"], "ledger_conflict", {"invocation_id": a["inv"]})
+            return
         if value["status"] != "ABSENT":
             self._admission(a, value["status"], value.get("execution_id"))
             if value["status"] == "ADMITTED":
@@ -107,7 +116,29 @@ class Tx:
             "SELECT payload FROM execution_revisions WHERE eid=? AND revision=?",
             (a["eid"], revision),
         ).fetchone()
-        if prior and prior[0] != ledger:
+        conflict = bool(prior and prior[0] != ledger)
+        if a["latest"] is not None and revision > a["latest"]:
+            last = json.loads(
+                self.db.execute(
+                    "SELECT payload FROM execution_revisions WHERE eid=? AND revision=?",
+                    (a["eid"], a["latest"]),
+                ).fetchone()[0]
+            )
+            if "result" in last and last["result"] != value.get("result"):
+                conflict = True
+            cancel = last["cancel"]
+            if cancel["state"] in ("ACCEPTED", "COMPLETED", "TOO_LATE"):
+                allowed = (
+                    ("ACCEPTED", "COMPLETED")
+                    if cancel["state"] == "ACCEPTED"
+                    else (cancel["state"],)
+                )
+                conflict |= value["cancel"]["state"] not in allowed or any(
+                    value["cancel"].get(k) != v
+                    for k, v in cancel.items()
+                    if k != "state"
+                )
+        if conflict:
             self.db.execute(
                 "UPDATE attempts SET view='QUARANTINED' WHERE inv=?", (a["inv"],)
             )

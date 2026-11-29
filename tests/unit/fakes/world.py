@@ -19,6 +19,7 @@ class FakeWorld:
         self.occluded = False
         self.observed = 0
         self.baseline = True
+        self.retry_allowed = False
         self.path_clear = True
 
     def fact(self, value):
@@ -72,6 +73,7 @@ class FakeWorld:
         if self.occluded:
             return self.fact("UNKNOWN")
         observed = {
+            "core/retry_permitted@1": self.retry_allowed,
             "core/empty_hand@1": self.held is None,
             "core/holding@1": self.held is not None,
             "core/path_clear@1": self.held is None,

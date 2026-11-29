@@ -7,14 +7,16 @@ from dataclasses import asdict
 
 from .budgets import Budgets, DeploymentPolicy
 from .canonical import jcs_bytes
+from .contracts.errors import LocalContractError
 from .contracts.operations import Correlation, Valid
 from .evidence import S0AuthorityReader, historical_join
 from .executor import Executor
 from .inbox import Inbox
-from .model import Document
+from .model import Document, GapReport
 from .plan import PlanGraph, Planner, PlanNode, Snapshot
 from .reconcile import Reconciler
 from .recovery import Recovery
+from .runtime import Stamp, is_fresh
 from .verifier import Verifier
 
 
@@ -37,6 +39,14 @@ class Driver:
         )
         self.inbox: Inbox | None = None
         self.tickets: dict[tuple[str, int], Future[PlanGraph]] = {}
+
+        with self.store.transaction() as tx:
+            tx.db.execute(
+                "INSERT OR IGNORE INTO resume_checks SELECT inv FROM attempts WHERE state IN ('CREATE_POSSIBLY_SENT','RECONCILING','DISPATCHED')"
+            )
+            tx.db.execute(
+                "UPDATE attempts SET state='RECONCILING',view='RECONCILING',poll_at=0 WHERE inv IN (SELECT inv FROM resume_checks)"
+            )
 
     def plan(self) -> bool:
         for key, ticket in tuple(self.tickets.items()):
@@ -82,9 +92,51 @@ class Driver:
                 "SELECT * FROM nodes WHERE task=? AND rev=? ORDER BY rowid",
                 (t["task"], t["rev"]),
             )
-            done = {r["node"] for r in nodes if r["state"] == "SUCCESS"}
+            fenced = {
+                f[0]
+                for f in self.store.rows(
+                    "SELECT node FROM node_fences WHERE task=? AND rev=?",
+                    (t["task"], t["rev"]),
+                )
+            }
+            done = {r["node"] for r in nodes if r["state"] == "SUCCESS"} - fenced
             for r in nodes:
                 n = PlanNode(**json.loads(r["definition"]))
+                if n.id in fenced:
+                    continue
+                if (
+                    r["state"] == "BLOCKED"
+                    and r["gap"]
+                    and json.loads(r["gap"])["status"] == "CONDITIONAL"
+                ):
+                    if isinstance(self.executor.resolve(t, n), GapReport):
+                        continue
+                    with self.store.transaction() as tx:
+                        tx.db.execute(
+                            "UPDATE nodes SET state='READY',gap=NULL WHERE task=? AND rev=? AND node=?",
+                            (t["task"], t["rev"], n.id),
+                        )
+                    return True
+                if r["state"] == "REOBSERVE":
+                    evidence = self.executor.world.measure(
+                        t["task"], t["rev"], "core/retry_permitted@1", n.params
+                    )
+                    if (
+                        not evidence.usable(self.clock, self.verifier.age_ms)
+                        or evidence.value != "TRUE"
+                    ):
+                        continue
+                    with self.store.transaction() as tx:
+                        tx.db.execute(
+                            "UPDATE nodes SET state='READY' WHERE task=? AND rev=? AND node=? AND state='REOBSERVE'",
+                            (t["task"], t["rev"], n.id),
+                        )
+                        tx.event(
+                            t["task"],
+                            "reobserved",
+                            {"node": n.id, "evidence": evidence.id},
+                        )
+                    return True
                 if (
                     r["state"] != "READY"
                     or not set(n.depends) <= done
@@ -149,10 +201,37 @@ class Driver:
                 (self.clock.now().t + self.poll_ns, a["inv"]),
             )
             if isinstance(result, Valid):
-                if tx.apply_execution(a, result) and "result" in result.value:
-                    tx.db.execute(
-                        "UPDATE attempts SET state='VERIFY' WHERE inv=?", (a["inv"],)
-                    )
+                if tx.apply_execution(a, result):
+                    execution = result.value
+                    live = execution["core_evidence"]
+                    if "result" in execution:
+                        tx.db.execute(
+                            "UPDATE attempts SET state='VERIFY',poll_at=0 WHERE inv=?",
+                            (a["inv"],),
+                        )
+                        tx.db.execute(
+                            "DELETE FROM resume_checks WHERE inv=?", (a["inv"],)
+                        )
+                    elif (
+                        live["availability"] == "AVAILABLE"
+                        and not live["boot_fenced"]
+                        and live["protection_epoch"]
+                        == inv["safety"]["expected_protection_epoch"]
+                        and is_fresh(
+                            Stamp(**live["captured_at"]),
+                            self.verifier.age_ms * 1_000_000,
+                            self.clock,
+                        )
+                        and {r["resource_id"] for r in inv["bindings"]}
+                        <= {r["resource_id"] for r in live["resources"]}
+                    ):
+                        tx.db.execute(
+                            "DELETE FROM resume_checks WHERE inv=?", (a["inv"],)
+                        )
+                    else:
+                        tx.db.execute(
+                            "INSERT OR IGNORE INTO resume_checks VALUES(?)", (a["inv"],)
+                        )
             else:
                 tx.db.execute(
                     "UPDATE attempts SET view='UNKNOWN' WHERE inv=?", (a["inv"],)
@@ -164,7 +243,7 @@ class Driver:
         a = self.store.one(
             "SELECT a.*,o.payload,o.frozen,n.definition,t.rev AS current_rev,t.state AS task_state,t.intent,g.terminal "
             "FROM attempts a JOIN outbox o USING(inv) JOIN nodes n USING(task,rev,node) JOIN tasks t ON t.task=a.task "
-            "JOIN graphs g ON g.task=a.task AND g.rev=a.rev WHERE a.state='VERIFY' AND a.poll_at<=? "
+            "JOIN graphs g ON g.task=a.task AND g.rev=a.rev WHERE a.state='VERIFY' AND NOT EXISTS(SELECT 1 FROM node_fences f WHERE (f.task,f.rev,f.node)=(a.task,a.rev,a.node)) AND a.poll_at<=? "
             "ORDER BY a.rowid LIMIT 1",
             (self.clock.now().t,),
         )
@@ -173,14 +252,27 @@ class Driver:
         execution = self.store.execution(a)
         assert execution is not None
         inv = json.loads(a["payload"])
-        pinned = self.executor.resolver.registry.pinned(
-            inv["capability_ref"]["schema_digest"]
+        row = self.store.one(
+            "SELECT card,closure FROM card_pins WHERE digest=?",
+            (inv["capability_ref"]["schema_digest"],),
         )
-        self.executor.resolver.registry.contracts.compile(
-            pinned["result_schema"]
-        ).validate(execution["result"].get("outputs", {}))
+        if row is None:
+            raise RuntimeError("attempt lost its frozen capability")
+        registry = self.executor.resolver.registry
+        pinned = json.loads(row["card"])
+        try:
+            registry.validate_payload(
+                pinned["result_schema"],
+                execution["result"].get("outputs", {}),
+                json.loads(row["closure"]),
+            )
+            outputs_valid = True
+        except LocalContractError:
+            outputs_valid = False
         settled = self.recovery.inspect(a, execution)
-        joined = settled and historical_join(execution, self.authority)
+        joined = (
+            outputs_valid and settled and historical_join(execution, self.authority)
+        )
         node = PlanNode(**json.loads(a["definition"]))
         current = (
             a["current_rev"] == a["rev"]
@@ -234,6 +326,7 @@ class Driver:
                     "UPDATE attempts SET poll_at=? WHERE inv=?",
                     (self.clock.now().t + self.poll_ns, a["inv"]),
                 )
+        self.executor.cut("before_phase_end")
         self.executor.briefs.deliver(a, "END")
         return True
 
@@ -286,6 +379,32 @@ class Driver:
             tx.event(a["task"], "verification", v)
         return str(v["verdict"])
 
+    def reevaluate(self) -> bool:
+        for row in self.store.rows(
+            "SELECT f.*,n.definition FROM node_fences f JOIN nodes n USING(task,rev,node) JOIN tasks t USING(task) "
+            "WHERE disposition='REEVALUATE' AND t.rev=f.rev AND t.state='ACTIVE'"
+        ):
+            node = PlanNode(**json.loads(row["definition"]))
+            signal = self.executor.world.measure(
+                row["task"], row["rev"], "core/reevaluate@1", node.params
+            )
+            if (
+                signal.usable(self.clock, self.verifier.age_ms)
+                and signal.value == "TRUE"
+            ):
+                with self.store.transaction() as tx:
+                    tx.db.execute(
+                        "DELETE FROM node_fences WHERE task=? AND rev=? AND node=? AND event=?",
+                        (row["task"], row["rev"], row["node"], row["event"]),
+                    )
+                    tx.event(
+                        row["task"],
+                        "reevaluated",
+                        {"node": row["node"], "observation": signal.id},
+                    )
+                return True
+        return False
+
     def rejected(self) -> bool:
         a = self.store.one(
             "SELECT a.*,n.definition FROM attempts a JOIN nodes n USING(task,rev,node) WHERE a.state='REJECTED' LIMIT 1"
@@ -301,6 +420,10 @@ class Driver:
             tx.db.execute(
                 "UPDATE nodes SET state='FAILED' WHERE task=? AND rev=? AND node=?",
                 (a["task"], a["rev"], a["node"]),
+            )
+            tx.db.execute(
+                "UPDATE tasks SET state='FAILED' WHERE task=? AND rev=? AND state='ACTIVE'",
+                (a["task"], a["rev"]),
             )
         self.executor.briefs.deliver(a, "END")
         return True
@@ -319,6 +442,7 @@ class Driver:
             or self.executor.send()
             or self.plan()
             or self.verify()
+            or self.reevaluate()
             or self.budgets.step()
             or self.graph()
         )

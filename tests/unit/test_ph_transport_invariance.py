@@ -99,7 +99,10 @@ def test_transport_invariance_exhaustive(rig, op):
                     assert rig.store.one("SELECT view FROM attempts")[0] == "UNKNOWN"
 
 
-def test_transport_invariance_200_seeds(rig):
+@pytest.mark.parametrize(
+    "suppress", [False, True], ids=["empty-policy", "suppress-all"]
+)
+def test_transport_invariance_200_seeds(rig, suppress):
     task = rig.start()
     rig.s1.auto_finish = False
     rig.until(lambda: rig.store.one("SELECT 1 FROM attempts"))
@@ -156,7 +159,7 @@ def test_transport_invariance_200_seeds(rig):
                         for s in STATUSES
                     }
                 )
-                if seed % 2
+                if suppress
                 else ErrorPolicy()
             )
             rig.s1.faults["createExecution"].append(

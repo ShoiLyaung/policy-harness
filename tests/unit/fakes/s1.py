@@ -129,12 +129,17 @@ class FakeS1:
         iid = inv["invocation_id"]
         if iid in self.ledger:
             return self.ledger[iid]
-        eid = "exec." + iid
         value = {"protocol_version": "1.0.0", "invocation_id": iid, "status": "PENDING"}
         self.ledger[iid] = value
         self.inputs[iid] = deepcopy(inv)
-        if self.pending:
+        return value if self.pending else self.admit(iid)
+
+    def admit(self, iid):
+        value = self.ledger[iid]
+        if value["status"] != "PENDING":
             return value
+        inv = self.inputs[iid]
+        eid = "exec." + iid
         if self.clock.now().t >= inv["start_deadline"]["t"] or not self.s0.activate(
             inv, eid
         ):

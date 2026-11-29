@@ -14,6 +14,8 @@ class FakeMonitor:
 
     def push(self, message):
         self.messages.append(json.loads(message))
+        if hasattr(self, "boot_time"):
+            self.receive_local(message)
         if self.on_push:
             self.on_push()
 
@@ -55,3 +57,20 @@ class FakeMonitor:
         items = [("monitor.local", task, message), ("s0.local", task, receipt)]
         self.pending.extend(reversed(items) if receipt_first else items)
         return receipt
+
+    def reboot(self, time_ns):
+        self.boot = "monitor." + str(time_ns)
+        self.sequence = 0
+        self.retained.clear()
+        self.watermark = None
+        self.boot_time = time_ns
+        self.local_audit = {"drop": [], "fresh": []}
+
+    def receive_local(self, message):
+        m = json.loads(message)
+        if m.get("operation"):
+            return
+        if m["sent_at"]["t"] < self.boot_time:
+            self.local_audit["drop"].append((m["producer"]["sequence"], m))
+        else:
+            self.local_audit["fresh"].append((m["producer"]["sequence"], m))

@@ -126,17 +126,19 @@ class BriefScheduler:
 
     def revoke_frozen(self) -> bool:
         a = self.store.one(
-            "SELECT a.* FROM attempts a JOIN outbox o USING(inv) JOIN briefs b USING(inv) "
-            "WHERE o.frozen=1 AND b.state='ACTIVE' ORDER BY a.rowid LIMIT 1"
+            "SELECT a.*,o.frozen FROM attempts a JOIN outbox o USING(inv) JOIN briefs b USING(inv) "
+            "WHERE (o.frozen=1 OR a.state IN ('CLOSED','ABSENT','BLOCKED','REJECTED')) AND b.state='ACTIVE' ORDER BY a.rowid LIMIT 1"
         )
         if a:
-            self.deliver(a, "REVOKE")
+            self.deliver(
+                a, "REVOKE" if a["frozen"] or a["state"] == "BLOCKED" else "END"
+            )
         return a is not None
 
     def tick(self) -> bool:
         row = self.store.one(
             "SELECT a.* FROM attempts a JOIN briefs b USING(inv) JOIN outbox o USING(inv) "
-            "WHERE b.state='ACTIVE' AND o.frozen=0 AND a.state='DISPATCHED' AND b.due<=? ORDER BY b.due LIMIT 1",
+            "WHERE b.state='ACTIVE' AND o.frozen=0 AND a.state='DISPATCHED' AND a.view='CURRENT' AND NOT EXISTS(SELECT 1 FROM resume_checks WHERE inv=a.inv) AND b.due<=? ORDER BY b.due LIMIT 1",
             (self.clock.now().t,),
         )
         if row:

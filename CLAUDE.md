@@ -26,7 +26,7 @@ S2 的调度、证据提交与恢复边界见 [Harness Core 设计](docs/harness
 
 Policy Harness 是三层架构中 System 2（S2）的实现仓。S2 由宿主 Adapter、Harness Core 和可替换的基础模型组成：Core 理解意图、规划分解、委派子任务、验证物理效果并决定恢复；S1 策略服务在受理范围内执行局部策略；S0 管理本地实时控制与写权限；外部 Monitor 提供观测并在需要复核时发出中断。系统边界以总仓 [README](../README.md) 为准。
 
-本仓发布 Policy Interface Protocol v1 的公共契约，并提供独立契约测试与 Harness Core 的 M0 工程底座。
+本仓发布 Policy Interface Protocol v1 的公共契约，并提供独立契约测试与 Harness Core 的 M1 进程内执行闭环。
 
 - `contracts/v1/`：18 个 JSON Schema 2020-12 对象定义、28 个协议示例，以及 `core-execution` 的 OpenAPI 3.1 绑定（`1.0.0-alpha`，报文 `protocol_version: 1.0.0`）。
 - `tests/contract/`：pytest 契约套件，验证 Schema、示例与 HTTP 绑定自洽，并检查 Schema 无法表达的跨对象联结。
@@ -91,7 +91,7 @@ graph TD
 
 | 路径 | 类型 | 语言与格式 | 职责 | 状态 | 文档 |
 |---|---|---|---|---|---|
-| `packages/harness-core/` | 实现包 | Python，src 布局，包名 `policy_harness` | S2 Harness Core | M0 已实现六项操作的校验与传输端口 | [harness-core](packages/harness-core/CLAUDE.md) |
+| `packages/harness-core/` | 实现包 | Python，src 布局，包名 `policy_harness` | S2 Harness Core | M1 已实现 Core API、SQLite outbox、对账与恢复 | [harness-core](packages/harness-core/CLAUDE.md) |
 | `adapters/codex-mcp/`、`adapters/dsh-plugin/` | 宿主 Adapter | 未定，可按宿主独立选择 | 宿主请求到 Core API 的映射 | 占位，仅 `.gitkeep` | [adapters](adapters/CLAUDE.md) |
 | `contracts/v1/schemas/` | 公共契约 | JSON Schema 2020-12 | 18 个对象定义，分组见下表 | 受总仓登记约束：不在本仓直接修改，也不新建文件 | [common.schema.json](contracts/v1/schemas/common.schema.json) |
 | `contracts/v1/examples/` | 公共契约 | JSON | 28 个两端共用的协议示例，命名为 `<schema>.<场景>.json` | 同上 | [execution.running.json](contracts/v1/examples/execution.running.json) |
@@ -134,6 +134,8 @@ git diff --check && git diff --cached --check
 
 ## 测试策略
 
+M1 通过 Core API、确定性 driver 与独立的 S1、S0、Monitor 替身执行 A01/A02。场景从 `PH_SCENARIOS_DIR` 或总仓默认目录读取。向量报告按记录和偏序列出 S2 负责的断言与本地控制侧的模拟输入。查看[不变量测试索引](tests/unit/test_ph_invariants.py)。
+
 - 公共契约套件独立运行，细节见 [契约测试模块](tests/contract/CLAUDE.md)。
 - Schema 负责单对象形状；按 ID 的唯一性、集合相等、账本联结、摘要与签名、时钟比较等由测试代码以“独立消费方”方式实现，并配大量变异负例。
 - 能力卡与阶段简报的摘要采用 RFC 8785 + SHA-256，由 Node 脚本 [digest.cjs](tests/contract/digest.cjs) 规范化；`test_execution.py` 另用 Python 的排序紧凑 JSON 交叉核对能力卡摘要。
@@ -169,7 +171,7 @@ git diff --check && git diff --cached --check
 ## 扫描覆盖与缺口
 
 - 初始化扫描时已跟踪文件 71 个。全文或主要段落已读 15 个；18 个 Schema 只抽取了 `$id` 与顶层 `$defs`；28 个示例、3 个旧版 fixture 与 7 个 `.gitkeep` 只记录路径。
-- 缺口：Core 的持久化、执行循环与宿主 API 属后续里程碑；两个 Adapter 与顶层 `examples/` 为空；未绑定 `prediction`、`body-modes`、`monitor-events` 的 HTTP；协议遗留问题中具体 HTTP 状态码尚未固定。
+- 缺口：真实传输与宿主集成属后续里程碑；两个 Adapter 与顶层 `examples/` 为空；未绑定 `prediction`、`body-modes`、`monitor-events` 的 HTTP；协议遗留问题中具体 HTTP 状态码尚未固定。
 
 ## 变更记录 (Changelog)
 

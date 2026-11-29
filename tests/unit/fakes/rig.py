@@ -6,6 +6,7 @@ from policy_harness.api import CoreAPI
 from policy_harness.authorization import DeploymentAuthorization
 from policy_harness.briefs import BriefScheduler
 from policy_harness.budgets import DeploymentPolicy
+from policy_harness.canonical import sha256_digest
 from policy_harness.contracts.operations import Operations
 from policy_harness.contracts.registry import ContractRegistry
 from policy_harness.driver import Driver
@@ -78,6 +79,7 @@ class Rig:
             "forbidden_targets": ["cup.blue"],
             "predicate": "sim/held@1",
         }
+        self.kind_template = sample("clause-kind.motion-envelope")
         self.connect()
 
     def connect(self):
@@ -85,6 +87,22 @@ class Rig:
         self.client = CoreExecutionClient(self.ops, self.s1)
         self.registry = Registry(self.contracts)
         assert self.registry.refresh(self.client)
+        for kind in self.auth.clause_kinds:
+            name = kind.split("/")[1].split("@")[0]
+            artifact = {"simulation_rule": kind, "version": 1}
+            self.registry.register_kind(
+                {
+                    **self.kind_template,
+                    "kind_id": kind,
+                    "argument_schema_ref": "monitoring-clause-kinds.schema.json#/$defs/"
+                    + name,
+                    "evaluator_ref": {
+                        "revision": "sim.1",
+                        "digest": sha256_digest(artifact),
+                    },
+                },
+                artifact,
+            )
         self.resolver = Resolver(self.registry, self.auth, self.clock)
         self.briefs = BriefScheduler(
             self.store, self.contracts, self.monitor, self.clock, 2_000_000, 8_000_000

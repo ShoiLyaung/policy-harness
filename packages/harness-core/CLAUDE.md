@@ -15,7 +15,7 @@ S2 中与宿主无关的核心，Python 导入名 `policy_harness`，采用 src 
 
 ## 当前状态
 
-M0 提供可安装的类型化 Python 包、时钟与 ID 源、RFC 8785 摘要、契约注册表，以及带进程内传输端口的 S1 客户端。任务调度属于 M1。
+M0 提供可安装的类型化 Python 包、时钟与 ID 源、RFC 8785 摘要、契约注册表，以及带进程内传输端口的 S1 客户端。M1 在单活 driver 上执行计划图；SQLite 保存任务与修订、冻结的调用和简报、游标、对账证据及预算。
 
 ## 入口与启动
 
@@ -32,7 +32,7 @@ PH_REQUIRE_SCENARIOS=1 python -m pytest -rs
 用 `ContractRegistry.load()` 装载 v1，再向 `CoreExecutionClient` 注入 `Operations(registry)` 和实现 `S1Transport` 的端口。显式契约路径优先，其次是 `PH_CONTRACTS_DIR`，最后从包文件向上查找源码仓。
 根 `.gitignore` 已预留 `/configs/local.json`（本地配置）和 `/outputs/`（运行产物）。
 
-## 面向宿主的规划接口与现有 S1 客户端
+## 面向宿主的 Core API 与 S1 客户端
 
 面向宿主 Adapter 的 Core 操作：
 
@@ -44,6 +44,8 @@ PH_REQUIRE_SCENARIOS=1 python -m pytest -rs
 | `stream_task_events` | `principal`、`task_id`、`cursor` | 事件及续读游标 | 可恢复读取，消费者按事件 ID 去重 |
 
 作为客户端消费的 S1 端点（见 [openapi.yaml](../../contracts/v1/openapi.yaml)）：`GET /v1/health`、`GET /v1/capabilities`、`POST /v1/executions`、`GET /v1/executions/{id}`、`POST /v1/executions/{id}/cancel`、`GET /v1/invocations/{invocation_id}`。
+
+Core API 与 driver 共享 `Store.open(path)`。提交后用 `Driver.step()` 推进就绪工作；时钟控制下次轮询与简报刷新。通过部署端口注入本体权限、世界观测、独立 S0 账本与公钥、简报接收端和认证输入来源。重启时重新打开同一数据库，先按原调用 ID 对账。仿真装配见[进程内测试夹具](../../tests/unit/fakes/rig.py)。
 
 ## 关键依赖与配置
 
@@ -78,6 +80,13 @@ PH_REQUIRE_SCENARIOS=1 python -m pytest -rs
 
 ## 相关文件清单
 
+- [api.py](src/policy_harness/api.py)、[driver.py](src/policy_harness/driver.py)、[plan.py](src/policy_harness/plan.py) 提供宿主调用、驱动与 Planner 票据接口。
+- [sqlite.py](src/policy_harness/store/sqlite.py)、[schema.py](src/policy_harness/store/schema.py) 定义单写者事务、账本投影和持久化记录。
+- [registry.py](src/policy_harness/registry.py)、[resolver.py](src/policy_harness/resolver.py)、[authorization.py](src/policy_harness/authorization.py) 固定能力与权限，并绑定资源、参数、证据和监测子句。
+- [executor.py](src/policy_harness/executor.py)、[briefs.py](src/policy_harness/briefs.py)、[reconcile.py](src/policy_harness/reconcile.py) 管理先存后派、简报生命周期、取消与 D8 查询。
+- [inbox.py](src/policy_harness/inbox.py)、[recovery.py](src/policy_harness/recovery.py)、[budgets.py](src/policy_harness/budgets.py) 摄入中断、核验清除记录，保留发布者游标和同条件重试次数。
+- [context.py](src/policy_harness/context.py)、[evidence.py](src/policy_harness/evidence.py)、[verifier.py](src/policy_harness/verifier.py)、[audit.py](src/policy_harness/audit.py) 绑定实测、核对历史授权并提交四问验证。
+
 - [runtime.py](src/policy_harness/runtime.py) 定义时钟域、误差区间、可恢复的 ID 源与设置。
 - [canonical.py](src/policy_harness/canonical.py) 规范化 JSON，并计算能力卡与阶段简报的摘要。
 - [contracts/registry.py](src/policy_harness/contracts/registry.py) 加载本地契约，解析引用并缓存校验器。
@@ -92,6 +101,8 @@ PH_REQUIRE_SCENARIOS=1 python -m pytest -rs
 - [core-execution HTTP 绑定](../../contracts/v1/openapi.yaml)
 
 ## 变更记录 (Changelog)
+
+- 2026-11-30：完成 M1 进程内闭环及 A01/A02 仿真向量，覆盖掉回包、重启、冻结、逐资源恢复和重试预算。
 
 - 2026-11-29：M0 工程底座完成；契约、摘要、时钟与 S1 客户端已有实现、严格类型检查及单元测试。
 

@@ -92,6 +92,12 @@ def test_scn_f01b_retry_budget(rig, example, scenarios_dir, receipt_first):
     rig.until(lambda: acquire_count() == 2)
     assert rig.store.one("SELECT used FROM retry_budgets")[0] == 1
     rig.restart()
+    rig.until(
+        lambda: (
+            rig.store.one("SELECT 1 FROM attempts WHERE state='DISPATCHED'")
+            and not rig.store.one("SELECT 1 FROM resume_checks")
+        )
+    )
     event, receipt = fail_phase(
         rig, example, "event.required-clause-unarmed-grace-expired", receipt_first
     )

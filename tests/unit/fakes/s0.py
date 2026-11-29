@@ -192,7 +192,7 @@ class FakeS0:
                 "sequence": self.protection_epoch - 1,
             },
             "scope": event["scope"],
-            "level": "SOFT_HOLD",
+            "level": event["payload"]["requested_level"],
             "applied_at": stamp(self.clock.now()),
             "protection_epoch": self.protection_epoch,
         }

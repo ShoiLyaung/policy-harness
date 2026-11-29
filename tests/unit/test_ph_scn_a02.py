@@ -210,3 +210,47 @@ def test_scn_a02_late_red_success(rig, scenarios_dir, example):
         for r in records
     )
     assert rig.api.query_task("operator", rig.task)["state"] != "SUCCESS"
+
+
+def test_scn_f02c_live_refresh(rig, scenarios_dir, example):
+    from policy_harness.canonical import brief_content_digest, jcs_bytes
+
+    case = start_red(rig, scenarios_dir)
+    red = rig.monitor.messages[0]
+    correction(rig, example)
+    rig.s1.auto_finish = True
+    rig.until(lambda: any(i["plan_node_id"] == "new" for i in rig.s1.inputs.values()))
+    rig.s1.auto_finish = False
+    blue = next(m for m in rig.monitor.messages if m["phase"]["plan_node_id"] == "new")
+    assert [
+        m.get("operation")
+        for m in rig.monitor.messages
+        if m["brief_id"] == red["brief_id"]
+    ].count("REVOKE") == 1
+    # The old boot's watermark and local offline audit are Monitor-owned inputs.
+    rig.monitor.watermark = blue["issued_at"]["t"] + 1
+    rig.clock.advance(4_000_000)
+    rig.monitor.reboot(rig.clock.now().t)
+    rig.monitor.receive_local(jcs_bytes(red))
+    offset = len(rig.monitor.messages)
+    rig.until(lambda: len(rig.monitor.messages) > offset)
+    fresh = rig.monitor.messages[-1]
+    rig.contracts.validate("./schemas/monitoring-brief.schema.json", fresh)
+    assert fresh["brief_id"] == blue["brief_id"] and fresh[
+        "content_digest"
+    ] == brief_content_digest(blue) == brief_content_digest(fresh)
+    assert all(
+        fresh[k] == blue[k]
+        for k in ("issued_at", "command_seq", "authority_generation")
+    )
+    assert fresh["producer"]["sequence"] > blue["producer"]["sequence"]
+    assert (
+        fresh["sent_at"]["t"] > blue["sent_at"]["t"]
+        and fresh["valid_until"]["t"] > blue["valid_until"]["t"]
+    )
+    assert (
+        fresh["phase"]["execution_id"]
+        == rig.s1.ledger[blue["phase"]["invocation_id"]]["execution_id"]
+    )
+    labels = check(case, "F02c", rig.monitor.local_audit)
+    assert set(labels.values()) == {"M1 不验证"}

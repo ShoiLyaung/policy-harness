@@ -41,5 +41,10 @@ def check(case, fault, records):
         first, then = order["first"], order["then"]
         if first in positions and then in positions:
             assert positions[first] < positions[then], order
-    print(fault, labels)
+    local_order = [
+        (edge["first"], edge["then"], "M1 不验证")
+        for edge in vector["before"]
+        if any(labels.get(alias) == "M1 不验证" for alias in edge.values())
+    ]
+    print(fault, labels, local_order)
     return labels

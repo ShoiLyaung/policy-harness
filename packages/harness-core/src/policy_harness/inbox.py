@@ -55,6 +55,22 @@ class Inbox:
             dict(identities),
         )
 
+    def register_stream(self, producer: str, boot: str, baseline: int) -> None:
+        """Set the last consumed sequence of an explicitly negotiated new segment."""
+        if producer not in self.identities or baseline < -1:
+            raise ValueError("invalid publisher or cursor")
+        with self.store.transaction() as tx:
+            prior = self.store.one(
+                "SELECT seq FROM producer_cursors WHERE producer=? AND boot=?",
+                (producer, boot),
+            )
+            if prior and prior[0] != baseline:
+                raise ValueError("cannot replace an existing cursor")
+            tx.db.execute(
+                "INSERT OR IGNORE INTO producer_cursors VALUES(?,?,?)",
+                (producer, boot, baseline),
+            )
+
     def step(self) -> bool:
         delivery = self.source.poll()
         if delivery:
@@ -97,13 +113,24 @@ class Inbox:
                     raise LocalContractError("conflicting producer sequence")
                 return
             tx.db.execute(
-                "INSERT OR IGNORE INTO producer_cursors VALUES(?,?,0)", (p, b)
+                "INSERT OR IGNORE INTO producer_cursors VALUES(?,?,?)",
+                (p, b, -1 if n == 0 else 0),
             )
+            duplicate = self.store.one(
+                "SELECT task,payload FROM inbox WHERE producer=? AND kind=? AND uid=?",
+                (p, kind, uid),
+            )
+            if duplicate:
+                original = json.loads(duplicate["payload"])
+                if duplicate["task"] != task or {
+                    k: v for k, v in original.items() if k != "producer"
+                } != {k: v for k, v in message.items() if k != "producer"}:
+                    raise LocalContractError("conflicting stream message ID")
             tx.db.execute(
                 "INSERT INTO inbox VALUES(?,?,?,?,?,?,?,0)",
                 (p, b, n, task, kind, uid, payload),
             )
-            if kind in ("interrupt", "protection"):
+            if not duplicate and kind in ("interrupt", "protection"):
                 self._fence(tx, t, message, kind)
         self.drain()
 
@@ -116,9 +143,11 @@ class Inbox:
             and detection.get("rule_ref", "").startswith("baseline/")
         )
         if baseline:
+            tx.event(task, kind, m)
             cause = m["protection_ref"]
             if not self.store.one(
-                "SELECT 1 FROM inbox WHERE kind='protection' AND uid=?", (cause,)
+                "SELECT 1 FROM inbox WHERE kind='protection' AND uid=? AND task=? AND json_extract(CAST(payload AS TEXT),'$.event_ref')=?",
+                (cause, task, m["event_id"]),
             ):
                 tx.db.execute(
                     "INSERT OR IGNORE INTO resource_fences VALUES(?,'*',?)",
@@ -127,8 +156,9 @@ class Inbox:
             return
         if kind == "protection":
             tx.db.execute(
-                "DELETE FROM resource_fences WHERE body=? AND rid='*' AND cause=?",
-                (body, m["protection_id"]),
+                "DELETE FROM resource_fences WHERE body=? AND rid='*' AND cause=? AND EXISTS"
+                "(SELECT 1 FROM inbox WHERE task=? AND kind='interrupt' AND uid=? AND json_extract(CAST(payload AS TEXT),'$.protection_ref')=?)",
+                (body, m["protection_id"], task, m["event_ref"], m["protection_id"]),
             )
             for rid in m["scope"]["resource_ids"]:
                 tx.db.execute(
@@ -138,6 +168,18 @@ class Inbox:
         handles = set(m.get("interrupt", {}).get("affected_execution_ids", []))
         contexts = detection.get("phase_contexts", [])
         handles.update(c["execution_id"] for c in contexts if "execution_id" in c)
+        for c in contexts:
+            if "invocation_id" not in c and "execution_id" not in c:
+                tx.db.execute(
+                    "INSERT OR IGNORE INTO node_fences SELECT task,rev,node,?,? FROM nodes WHERE task=? AND rev=? AND node=?",
+                    (
+                        m["event_id"],
+                        m["interrupt"]["disposition"],
+                        c["task_id"],
+                        c["goal_revision"],
+                        c["plan_node_id"],
+                    ),
+                )
         for a in self.store.rows(
             "SELECT a.*,o.payload FROM attempts a JOIN outbox o USING(inv) JOIN tasks t USING(task) WHERE t.body=?",
             (body,),
@@ -162,8 +204,8 @@ class Inbox:
                 tx.db.execute("UPDATE outbox SET frozen=1 WHERE inv=?", (a["inv"],))
             else:
                 tx.db.execute(
-                    "INSERT OR IGNORE INTO resource_fences VALUES(?,?,?)",
-                    (body, "*", m["event_id"]),
+                    "INSERT OR IGNORE INTO node_fences VALUES(?,?,?,?,?)",
+                    (a["task"], a["rev"], a["node"], m["event_id"], "REEVALUATE"),
                 )
             tx.event(
                 a["task"],
@@ -190,7 +232,15 @@ class Inbox:
         assert t is not None
         m = json.loads(row["payload"])
         correction = None
-        if row["kind"] == "interrupt" and m["kind"] == "user/correction":
+        seen_id = self.store.one(
+            "SELECT 1 FROM inbox WHERE task=? AND producer=? AND kind=? AND uid=? AND processed=1",
+            (t["task"], row["producer"], row["kind"], row["uid"]),
+        )
+        if (
+            not seen_id
+            and row["kind"] == "interrupt"
+            and m["kind"] == "user/correction"
+        ):
             refs = tuple(m["evidence_refs"])
             seen = {
                 r[0]
@@ -216,7 +266,7 @@ class Inbox:
                 and t["state"] != "RESYNC"
             ):
                 self.revise(tx, t, correction)
-            if row["kind"] == "observation":
+            if not seen_id and row["kind"] == "observation":
                 tx.event(t["task"], "observation", m)
             tx.db.execute(
                 "UPDATE inbox SET processed=1 WHERE producer=? AND boot=? AND seq=?",

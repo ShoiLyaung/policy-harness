@@ -101,9 +101,7 @@ class Resolver:
         if not set(card["body_requirements"]["required_profiles"]) <= profiles:
             return blocked("resolver/body_profile")
         try:
-            self.registry.contracts.compile(card["parameter_schema"]).validate(
-                node.params
-            )
+            self.registry.validate_payload(card["parameter_schema"], node.params)
             resources = {r["resource_id"]: r for r in body["resources"]}
             bindings = []
             handoffs = []
@@ -168,6 +166,8 @@ class Resolver:
             forbidden = [ctx.entities[e] for e in intent["forbidden_targets"]]
             if {x["entity_id"] for x in targets} & set(intent["forbidden_targets"]):
                 return blocked("resolver/forbidden_target")
+            if len({e["scene_id"] for e in targets + forbidden}) > 1:
+                return blocked("resolver/scene_conflict")
             for entity in targets + forbidden:
                 self.registry.contracts.validate(
                     "./schemas/common.schema.json#/$defs/EntityRef", entity
@@ -214,7 +214,7 @@ class Resolver:
                 for n in card.get("monitoring_requirements", {}).get("needs", [])
             ]
             return BoundCall(card, inv, clauses)
-        except (KeyError, LookupError, LocalContractError, StopIteration) as exc:
+        except (LookupError, LocalContractError, StopIteration) as exc:
             return blocked(f"resolver/binding: {exc}")
 
     def _clause(self, need: Document, inv: Document, ctx: Context) -> Document:
@@ -237,6 +237,11 @@ class Resolver:
             else:
                 raise LocalContractError("unsupported monitoring binding")
             args[name] = value
+        if args.get("evidence_mode") == "VALIDATED_FORCE":
+            raise LocalContractError(
+                "absolute force requires a scoped validation record verifier"
+            )
+        self.registry.clause_arguments(need["kind_id"], args)
         return {
             "clause_id": need["slot"],
             "kind_id": need["kind_id"],

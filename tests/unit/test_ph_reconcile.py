@@ -117,3 +117,16 @@ def test_reconcile_corrupt_response_never_drives_ledger(rig, reply):
         rig.clock.advance(rig.driver.poll_ns)
     rig.driver.run_until_idle()
     assert rig.store.one("SELECT admission FROM attempts")[0] == "ADMITTED"
+
+
+def test_reconcile_pending_admission_after_restart(rig):
+    rig.s1.pending = True
+    rig.s1.auto_finish = False
+    rig.start()
+    rig.driver.run_until_idle()
+    iid = next(iter(rig.s1.ledger))
+    rig.restart()
+    rig.s1.admit(iid)
+    rig.until(lambda: rig.store.one("SELECT latest FROM attempts")[0] is not None)
+    assert rig.s0.activations == [iid]
+    assert sum(req.op == "createExecution" for req in rig.s1.calls) == 1

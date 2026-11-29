@@ -20,6 +20,10 @@ CREATE TABLE IF NOT EXISTS attempts(
  state TEXT NOT NULL, view TEXT NOT NULL DEFAULT 'CURRENT', admission TEXT, eid TEXT UNIQUE,
  poll_at INTEGER NOT NULL DEFAULT 0, latest INTEGER, verified INTEGER NOT NULL DEFAULT 0,
  UNIQUE(task,rev,node,number), FOREIGN KEY(task,rev,node) REFERENCES nodes);
+CREATE TABLE IF NOT EXISTS card_pins(digest TEXT PRIMARY KEY,card BLOB NOT NULL,closure BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS handoffs(body TEXT,profile TEXT,rid TEXT,controller INTEGER,generation INTEGER,token TEXT,source TEXT,
+ PRIMARY KEY(body,profile,rid));
+CREATE TABLE IF NOT EXISTS resume_checks(inv TEXT PRIMARY KEY REFERENCES attempts);
 CREATE TABLE IF NOT EXISTS outbox(inv TEXT PRIMARY KEY REFERENCES attempts, key TEXT UNIQUE NOT NULL,
  payload BLOB NOT NULL, frozen INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS briefs(inv TEXT PRIMARY KEY REFERENCES attempts, id TEXT UNIQUE NOT NULL,
@@ -33,6 +37,8 @@ CREATE TABLE IF NOT EXISTS execution_revisions(eid TEXT, revision INTEGER, paylo
 CREATE TABLE IF NOT EXISTS body_snapshots(inv TEXT PRIMARY KEY REFERENCES attempts, payload BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS observations(task TEXT, rev INTEGER, id TEXT, payload BLOB NOT NULL,
  PRIMARY KEY(task,rev,id));
+CREATE TABLE IF NOT EXISTS node_fences(task TEXT,rev INTEGER,node TEXT,event TEXT,disposition TEXT,
+ PRIMARY KEY(task,rev,node,event));
 CREATE TABLE IF NOT EXISTS resource_fences(body TEXT, rid TEXT, cause TEXT, PRIMARY KEY(body,rid,cause));
 CREATE TABLE IF NOT EXISTS verifications(id TEXT PRIMARY KEY, task TEXT, rev INTEGER, subject TEXT, payload BLOB);
 CREATE TABLE IF NOT EXISTS inbox(producer TEXT,boot TEXT,seq INTEGER,task TEXT REFERENCES tasks,kind TEXT,uid TEXT,payload BLOB,processed INTEGER,

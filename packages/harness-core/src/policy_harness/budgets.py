@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from .canonical import jcs_bytes, sha256_digest
 from .executor import Executor
-from .model import Document
+from .model import Document, GapReport
 from .plan import PlanNode
 from .recovery import Recovery
 from .runtime import Stamp, definitely_before, is_fresh
@@ -236,6 +236,8 @@ class Budgets:
                     ).fetchone()[0]
                 )
             )
+            if isinstance(self.executor.resolve(task, node), GapReport):
+                continue
             return self._retry(f, key, task, node)
         return False
 
