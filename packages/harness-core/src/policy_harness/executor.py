@@ -281,20 +281,20 @@ class Executor:
             if lease is None:
                 raise Blocked("BLOCKED", "send retired before transport handoff")
             task = self.store.task(row["task"])
-            if (
-                task["state"] != "ACTIVE"
-                or task["revision"] != row["rev"]
-                or self.store.db.execute(
-                    """SELECT 1 FROM baseline_holds WHERE body=? UNION ALL
-                   SELECT 1 FROM inbox WHERE task=? AND kind='event' AND processed=0""",
-                    (inv["body_ref"]["body_id"], row["task"]),
-                ).fetchone()
-            ):
-                raise Blocked("BLOCKED", "send retired before transport handoff")
-            self.check_fences(inv)
+            if task["state"] != "ACTIVE" or task["revision"] != row["rev"]:
+                raise Blocked("BLOCKED", "send retired during lease refresh")
             self._validate_send(row, inv, task)
             if not definitely_before(self.clock.now(), stamp(lease), self.clock):
                 raise Blocked("NEED_EVIDENCE", "brief lease elapsed during handoff")
+        # Check the committed fence even when no refresh was necessary.
+        if not self.store.db.execute(
+            """SELECT 1 FROM tasks WHERE id=? AND revision=? AND state='ACTIVE'
+                AND NOT EXISTS(SELECT 1 FROM baseline_holds WHERE body=?)
+                AND NOT EXISTS(SELECT 1 FROM inbox WHERE task=tasks.id AND kind='event' AND processed=0)""",
+            (row["task"], row["rev"], inv["body_ref"]["body_id"]),
+        ).fetchone():
+            raise Blocked("BLOCKED", "send retired before transport handoff")
+        self.check_fences(inv)
         if not definitely_before(
             self.clock.now(), stamp(inv["start_deadline"]), self.clock
         ):

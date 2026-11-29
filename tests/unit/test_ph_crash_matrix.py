@@ -230,3 +230,19 @@ def test_known_deadline_no_send_retires_reservation(rig):
     restart(r)
     r.driver.run_until_idle()
     assert "lookupInvocation" not in r.provider.calls
+
+
+def test_cancel_between_send_intent_and_transport_does_not_create(rig):
+    r = rig
+    frozen(r)
+
+    def register_cancel(point):
+        if point == "after_send_intent":
+            r.api.cancel_task("user", r.task, "cancel-at-handoff")
+
+    r.executor.crash = register_cancel
+    r.driver.run_until_idle()
+    assert r.provider.calls == []
+    assert r.store.db.execute("SELECT state FROM attempts").fetchone()[0] == "WITHDRAWN"
+    assert r.store.task(r.task)["state"] == "CANCEL_SETTLED"
+    assert r.monitor.messages[-1]["operation"] == "REVOKE"
