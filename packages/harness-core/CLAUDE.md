@@ -78,11 +78,21 @@ PH_REQUIRE_SCENARIOS=1 python -m pytest -rs
 
 ## 相关文件清单
 
-- [src/policy_harness/__init__.py](src/policy_harness/__init__.py)（空）
+- [runtime.py](src/policy_harness/runtime.py) 定义时钟域、误差区间、可恢复的 ID 源与设置。
+- [canonical.py](src/policy_harness/canonical.py) 规范化 JSON，并计算能力卡与阶段简报的摘要。
+- [contracts/registry.py](src/policy_harness/contracts/registry.py) 加载本地契约，解析引用并缓存校验器。
+- [contracts/patterns.py](src/policy_harness/contracts/patterns.py) 校验并编译 v1 使用的 ECMA-262 正则子集。
+- [contracts/operations.py](src/policy_harness/contracts/operations.py) 编译操作，校验请求，关联并解码响应。
+- [contracts/errors.py](src/policy_harness/contracts/errors.py) 定义契约配置与本地请求错误。
+- [s1/port.py](src/policy_harness/s1/port.py) 定义传输端口、原始响应与 I/O 异常。
+- [s1/client.py](src/policy_harness/s1/client.py) 提供六项 S1 操作及其类型化账本视图。
+- [reasons.py](src/policy_harness/reasons.py) 定义 Core 与 Resolver 的私有诊断码。
 - [Harness Core 设计](../../docs/harness-design.md)
 - [协议 v1](../../docs/protocol-v1.md)
 - [core-execution HTTP 绑定](../../contracts/v1/openapi.yaml)
 
 ## 变更记录 (Changelog)
+
+- 2026-11-29：M0 工程底座完成；契约、摘要、时钟与 S1 客户端已有实现、严格类型检查及单元测试。
 
 - 2026-11-29 04:31:40：初始化扫描生成本文档；模块仅含空 `__init__.py`，接口与数据模型内容取自设计文档。

@@ -71,6 +71,7 @@ graph TD
     G --> J["openapi.yaml"]
     A --> K["tests"]
     K --> L["contract"]
+    K --> O["unit"]
     A --> M["docs"]
     A --> N["examples（顶层）"]
 
@@ -82,6 +83,7 @@ graph TD
     click I "./contracts/v1/examples/execution.running.json" "查看示例报文"
     click J "./contracts/v1/openapi.yaml" "查看 core-execution HTTP 绑定"
     click L "./tests/contract/CLAUDE.md" "查看契约测试模块文档"
+    click O "./tests/unit/conftest.py" "查看实现测试配置"
     click M "./docs/protocol-v1.md" "查看协议 v1"
 ```
 
@@ -95,6 +97,7 @@ graph TD
 | `contracts/v1/examples/` | 公共契约 | JSON | 28 个两端共用的协议示例，命名为 `<schema>.<场景>.json` | 同上 | [execution.running.json](contracts/v1/examples/execution.running.json) |
 | `contracts/v1/openapi.yaml` | 公共契约 | OpenAPI 3.1 | `core-execution` HTTP 绑定 `1.0.0-alpha` | 同上 | [openapi.yaml](contracts/v1/openapi.yaml) |
 | `tests/contract/` | 契约测试 | Python（pytest）与 Node.js | 契约自洽与跨对象联结 | 6 个测试文件、10 个测试函数 | [contract](tests/contract/CLAUDE.md) |
+| `tests/unit/` | 实现测试 | Python（pytest）与 Node.js | Core 运行时、操作校验、传输分类与摘要 | 共享夹具及仿真能力卡 | [单元测试配置](tests/unit/conftest.py) |
 | `docs/` | 设计文档 | Markdown | 协议 v1 草案、Harness Core 设计 | 被契约测试与总仓检查引用 | [协议 v1](docs/protocol-v1.md)、[Harness Core 设计](docs/harness-design.md) |
 | `examples/`（顶层） | 接入示例 | 未定 | 预留给最小接入示例 | 占位，仅 `.gitkeep`；同样不在此新建文件 | 无 |
 
