@@ -34,12 +34,14 @@ class InterruptIngestor:
         inputs: AuthoritativeInputSource,
         monitor_id: str,
         authority: dict[str, Ed25519PublicKey],
+        baseline_rules: frozenset[str] = frozenset({"baseline/fall@1"}),
     ) -> None:
         self.executor = executor
         self.store = executor.store
         self.inputs = inputs
         self.monitor_id = monitor_id
         self.authority = authority
+        self.baseline_rules = baseline_rules
 
     def subscribe(self, producer: str, boot: str, cursor: int) -> None:
         if producer != self.monitor_id or cursor < 0:
@@ -174,12 +176,40 @@ class InterruptIngestor:
                         message["interrupt"]["affected_execution_ids"]
                     )
                 )
+                detection = message["detection"]
                 if (
-                    current_phase
-                    or matched
-                    or message["detection"]["intent_status"] == "UNKNOWN"
+                    detection["intent_status"] == "UNKNOWN"
+                    and detection["layer"] == "RULE"
+                    and detection["rule_ref"] in self.baseline_rules
                 ):
-                    self._fence(task_id, message["event_id"])
+                    actual = self.store.db.execute(
+                        "SELECT 1 FROM protection_receipts WHERE id=? AND event=?",
+                        (message["protection_ref"], message["event_id"]),
+                    ).fetchone()
+                    if not actual:
+                        self.store.db.execute(
+                            "INSERT OR IGNORE INTO baseline_holds VALUES(?,?,?)",
+                            (
+                                message["scope"]["body_id"],
+                                message["event_id"],
+                                message["protection_ref"],
+                            ),
+                        )
+                        self.store.event(
+                            task_id,
+                            "awaiting_protection_scope",
+                            {"event_id": message["event_id"]},
+                        )
+                elif current_phase or matched:
+                    if message["interrupt"]["disposition"] == "CANCEL_AFFECTED":
+                        self._fence(task_id, message["event_id"])
+                    else:
+                        self.store.db.execute(
+                            "UPDATE tasks SET state='REEVALUATE' WHERE id=?", (task_id,)
+                        )
+                        self.store.event(
+                            task_id, "reevaluate", {"event_id": message["event_id"]}
+                        )
             self._drain(*key)
 
     def ingest_protection(self, task_id: str, source: str, message: Wire) -> None:
@@ -205,17 +235,22 @@ class InterruptIngestor:
                 (message["protection_id"], message["event_ref"], task_id, doc),
             )
             self.store.event(task_id, "protection_ingested", message)
-            task = self.store.task(task_id)
-            for row in self.store.db.execute(
-                "SELECT invocation FROM attempts WHERE task=? AND rev=? AND state NOT IN ('CLOSED','RECONCILED','WITHDRAWN')",
-                (task_id, task["revision"]),
-            ):
-                inv = json.loads(row[0])
-                if inv["body_ref"]["body_id"] == message["scope"]["body_id"] and set(
+            body = message["scope"]["body_id"]
+            self.store.db.execute(
+                "DELETE FROM baseline_holds WHERE body=? AND event=? AND protection=?",
+                (body, message["event_ref"], message["protection_id"]),
+            )
+            affected = set()
+            rows = self.store.db.execute("""SELECT a.invocation,a.task FROM attempts a JOIN tasks t ON a.task=t.id
+                    WHERE a.rev=t.revision AND a.state NOT IN ('CLOSED','RECONCILED','WITHDRAWN','REJECTED','ABSENCE_PROVEN')""")
+            for row in rows:
+                inv = json.loads(row["invocation"])
+                if inv["body_ref"]["body_id"] == body and set(
                     message["scope"]["resource_ids"]
                 ).intersection(b["resource_id"] for b in inv["bindings"]):
-                    self._fence(task_id, message["event_ref"])
-                    break
+                    affected.add(row["task"])
+            for affected_task in affected:
+                self._fence(affected_task, message["event_ref"])
 
     def _drain(self, producer: str, boot: str) -> None:
         key = (producer, boot)
@@ -441,6 +476,10 @@ class InterruptIngestor:
                     task_id,
                     cp["rev"],
                 ),
+            )
+            db.execute(
+                "INSERT INTO goal_revisions VALUES(?,?,?)",
+                (task_id, cp["rev"] + 1, jcs_bytes(confirmation.intent)),
             )
             self.executor.crash("before_checkpoint_commit")
             self.store.event(task_id, "resync_resumed", {"revision": cp["rev"] + 1})

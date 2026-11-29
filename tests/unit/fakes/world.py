@@ -21,6 +21,8 @@ class FakeWorld:
         self.held = None
         self.placed = None
         self.stage = None
+        self.arm_region = "home"
+        self.support_confirmed = False
         self.path_clear = True
         self.occluded = False
         self.wrong_cup = False
@@ -53,9 +55,15 @@ class FakeWorld:
                     and self.held is not None
                 ):
                     continue
-                key = sha256_digest(
-                    [body_ref, c["schema_digest"], bindings, params, predicate]
-                )
+                scope = [body_ref, c["schema_digest"], bindings, params, predicate]
+                if predicate["id"] == "generic/contact_evidence_available@2":
+                    sensor = next(
+                        s
+                        for s in self.s0.body["sensors"]
+                        if s["sensor_id"] == "right.hand.force"
+                    )
+                    scope.append([sensor["sensor_id"], sensor["calibration_rev"]])
+                key = sha256_digest(scope)
                 qualifications[key] = Observation(
                     "qualification." + key,
                     "sim.qualifier",
@@ -77,7 +85,15 @@ class FakeWorld:
         target = inv["params"]["target_id"]
         if action == "acquire_object":
             self.held = "cup.blue" if self.wrong_cup else target
-        elif action == "release_to_support":
+        elif action == "move_unloaded":
+            self.arm_region = "clear" if self.placed else "pregrasp"
+        elif action == "move_payload":
+            self.arm_region = "shelf"
+        elif action == "stage_for_next_use":
+            self.support_confirmed = (
+                self.arm_region == "shelf" and self.held is not None
+            )
+        elif action == "release_to_support" and self.support_confirmed:
             self.placed, self.held = self.held, None
         self.stage = action
 
@@ -94,6 +110,15 @@ class FakeWorld:
         if name == "empty_path_clear" and (
             self.held is not None or not self.path_clear
         ):
+            actual = None
+        if name == "withdraw" and self.arm_region != "clear":
+            actual = None
+        if (
+            name in ("stage", "blue_stage", "release", "blue_release", "task_goal")
+            and not self.support_confirmed
+        ):
+            actual = None
+        if name in ("carry", "blue_carry") and self.arm_region != "shelf":
             actual = None
         self.counter += 1
         return Observation(

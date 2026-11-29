@@ -15,6 +15,11 @@ class Driver:
         self.executor = executor
         self.store = executor.store
         self.planner = planner
+        with self.store.transaction():
+            self.store.db.execute("""UPDATE attempts SET state='RECOVER' WHERE state='ADMITTED' AND EXISTS
+                (SELECT 1 FROM tasks t WHERE t.id=attempts.task AND t.state='ACTIVE' AND t.revision=attempts.rev)""")
+            self.store.db.execute("""INSERT OR IGNORE INTO brief_controls SELECT a.inv,'END' FROM attempts a
+                 JOIN briefs b ON b.inv=a.inv WHERE b.closed=0 AND a.state IN ('VERIFY','CLOSED')""")
         self.pending: dict[tuple[str, int], Future[PlanGraph]] = {}
 
     def step(self) -> bool:
@@ -30,16 +35,25 @@ class Driver:
             return True
         unknown = db.execute(
             """SELECT a.* FROM attempts a LEFT JOIN read_schedule s ON s.inv=a.inv
-              WHERE a.state IN ('UNKNOWN','PENDING','CREATE_POSSIBLY_SENT') AND COALESCE(s.due,0)<=?
+              WHERE a.state IN ('UNKNOWN','PENDING','CREATE_POSSIBLY_SENT','RECOVER') AND COALESCE(s.due,0)<=?
               ORDER BY a.rowid LIMIT 1""",
             (self.executor.clock.now().t,),
         ).fetchone()
         if unknown:
             self.executor.reconciler.lookup(unknown)
             return True
+        required = db.execute(
+            """SELECT a.* FROM attempts a JOIN pending_execution_reads p ON p.inv=a.inv
+             LEFT JOIN read_schedule s ON s.inv=a.inv WHERE a.state='ADMITTED' AND COALESCE(s.due,0)<=?
+             ORDER BY a.rowid LIMIT 1""",
+            (self.executor.clock.now().t,),
+        ).fetchone()
+        if required:
+            self.executor.read(required)
+            return True
         due = db.execute(
             """SELECT a.* FROM attempts a JOIN briefs b ON b.inv=a.inv JOIN tasks t ON t.id=a.task
-              WHERE b.closed=0 AND b.due<=? AND a.state='ADMITTED' AND t.revision=a.rev AND t.state='ACTIVE'
+              WHERE b.closed=0 AND NOT EXISTS(SELECT 1 FROM pending_execution_reads p WHERE p.inv=a.inv) AND b.due<=? AND a.state='ADMITTED' AND t.revision=a.rev AND t.state='ACTIVE'
               ORDER BY b.due LIMIT 1""",
             (self.executor.clock.now().t,),
         ).fetchone()
@@ -54,7 +68,10 @@ class Driver:
         ):
             row = db.execute(
                 """SELECT a.* FROM attempts a JOIN tasks t ON t.id=a.task
-                 WHERE a.state=? AND a.rev=t.revision AND t.state='ACTIVE' AND (a.state!='ADMITTED' OR COALESCE((SELECT due FROM read_schedule WHERE inv=a.inv),0)<=?) ORDER BY a.rowid LIMIT 1""",
+                 WHERE a.state=? AND a.rev=t.revision AND t.state='ACTIVE'
+                 AND (a.state!='FROZEN' OR NOT EXISTS(SELECT 1 FROM baseline_holds h WHERE
+                      h.body=json_extract(CAST(a.invocation AS TEXT),'$.body_ref.body_id')))
+                 AND (a.state!='ADMITTED' OR COALESCE((SELECT due FROM read_schedule WHERE inv=a.inv),0)<=?) ORDER BY a.rowid LIMIT 1""",
                 (state, self.executor.clock.now().t),
             ).fetchone()
             if row:
@@ -80,6 +97,10 @@ class Driver:
                         "UPDATE tasks SET state='ACTIVE',graph=? WHERE id=? AND revision=? AND state='PLANNING'",
                         (jcs_bytes(graph.encode()), *key),
                     ).rowcount:
+                        db.execute(
+                            "INSERT INTO graphs VALUES(?,?,?)",
+                            (*key, jcs_bytes(graph.encode())),
+                        )
                         db.executemany(
                             "INSERT INTO nodes VALUES(?,?,?,'READY')",
                             [(*key, n.id) for n in graph.nodes],

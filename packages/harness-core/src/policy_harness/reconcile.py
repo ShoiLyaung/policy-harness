@@ -32,7 +32,7 @@ def absence_proven(
         return False
     evidence = lookup["core_evidence"]
     if (
-        checked.lower < deadline.upper
+        checked.lower <= deadline.upper
         or covered.upper > issued.lower
         or evidence.get("body_ref") != inv["body_ref"]
         or evidence.get("boot_fenced", True)
@@ -91,7 +91,21 @@ class Reconciler:
                 self.defer(identity)
                 return
             doc = reply.value
+            if row["execution"] and doc["status"] != "ADMITTED":
+                self.defer(identity)
+                self.store.event(
+                    row["task"], "mapping_conflict", {"invocation_id": identity}
+                )
+                return
             self.store.apply_lookup(identity, reply)
+            if doc["status"] == "ADMITTED":
+                self.store.db.execute(
+                    "INSERT OR IGNORE INTO pending_execution_reads VALUES(?)",
+                    (identity,),
+                )
+                self.store.db.execute(
+                    "DELETE FROM read_schedule WHERE inv=?", (identity,)
+                )
             self.store.event(row["task"], "lookup_read", dict(doc))
             if doc["status"] in ("PENDING", "ABSENT"):
                 if closed:

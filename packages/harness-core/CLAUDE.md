@@ -4,7 +4,7 @@
 
 ## 模块职责
 
-S2 中与宿主无关的核心，Python 导入名 `policy_harness`，采用 src 布局。按 [Harness Core 设计](../../docs/harness-design.md)，本包将承载：
+S2 中与宿主无关的核心，Python 导入名 `policy_harness`，采用 src 布局。按 [Harness Core 设计](../../docs/harness-design.md)，本包的职责包括：
 
 - Core API：`submit_task`、`query_task`、`cancel_task`、`stream_task_events`，供各宿主 Adapter 调用。
 - 决策图：`INGEST → UPDATE_CONTEXT → INTERPRET_GOAL → PLAN / EXPAND → RESOLVE → VALIDATE → READY_QUEUE → PERSIST_ATTEMPT → SUBMIT → WAIT`，以及 `VERIFY → COMMIT`、`RECONCILE → REOBSERVE → RECOVER / REPLAN`、`FENCE_AFFECTED → CANCEL` 分支。
@@ -15,7 +15,7 @@ S2 中与宿主无关的核心，Python 导入名 `policy_harness`，采用 src 
 
 ## 当前状态
 
-M0 提供可安装的类型化 Python 包、时钟与 ID 源、RFC 8785 摘要、契约注册表，以及带进程内传输端口的 S1 客户端。任务调度属于 M1。
+M0 提供可安装的类型化 Python 包、时钟与 ID 源、RFC 8785 摘要、契约注册表，以及带进程内传输端口的 S1 客户端。M1 在这些接口上运行单写者调度器，保存 SQLite 事务记录，消费 S1 权威读取并按当前目标修订提交验证。
 
 ## 入口与启动
 
@@ -32,7 +32,7 @@ PH_REQUIRE_SCENARIOS=1 python -m pytest -rs
 用 `ContractRegistry.load()` 装载 v1，再向 `CoreExecutionClient` 注入 `Operations(registry)` 和实现 `S1Transport` 的端口。显式契约路径优先，其次是 `PH_CONTRACTS_DIR`，最后从包文件向上查找源码仓。
 根 `.gitignore` 已预留 `/configs/local.json`（本地配置）和 `/outputs/`（运行产物）。
 
-## 面向宿主的规划接口与现有 S1 客户端
+## 进程内 Core API 与 S1 客户端
 
 面向宿主 Adapter 的 Core 操作：
 
@@ -76,6 +76,12 @@ PH_REQUIRE_SCENARIOS=1 python -m pytest -rs
 - **实现需要新的契约字段**：不得在子仓直接改契约，须回总仓登记 D13+，裁决后再升契约版本。
 - **系统边界以哪份文档为准**：以总仓 [README](../../../README.md) 与 [决策登记](../../../docs/design/README.md#决策登记) 为准。
 
+## M1 进程内调用
+
+使用 `Store(path, ids)` 打开单活 SQLite 存储；构造 `CoreAPI(store)`，并为 `Executor` 注入 S1 客户端、Resolver、简报接收端、观测源及时钟。向 `Driver(executor, planner)` 提交已持久化的任务后，用 `step()` 推进。等待外部读、输入或定时器的任务可在相应输入到达后继续推进。测试用 [A01 场景](../../tests/unit/test_ph_scn_a01.py) 与 [A02 场景](../../tests/unit/test_ph_scn_a02.py) 展示正常路径及中断恢复。
+
+恢复使用原始调用和幂等键。跨域时间须有映射，查无调用后的历史授权排除由部署提供；缺少证明时继续隔离。故障处置按资源核验 S0 签发的清除记录。测试仿真卡与场景转换只存在于实现测试目录。
+
 ## 相关文件清单
 
 - [runtime.py](src/policy_harness/runtime.py) 定义时钟域、误差区间、可恢复的 ID 源与设置。
@@ -87,11 +93,17 @@ PH_REQUIRE_SCENARIOS=1 python -m pytest -rs
 - [s1/port.py](src/policy_harness/s1/port.py) 定义传输端口、原始响应与 I/O 异常。
 - [s1/client.py](src/policy_harness/s1/client.py) 提供六项 S1 操作及其类型化账本视图。
 - [reasons.py](src/policy_harness/reasons.py) 定义 Core 与 Resolver 的私有诊断码。
+- [api.py](src/policy_harness/api.py)、[driver.py](src/policy_harness/driver.py) 与 [plan.py](src/policy_harness/plan.py) 实现任务入口、协作式调度与 Planner 票据。
+- [sqlite.py](src/policy_harness/store/sqlite.py)、[executor.py](src/policy_harness/executor.py) 与 [reconcile.py](src/policy_harness/reconcile.py) 处理冻结、派发、读取与恢复。
+- [inbox.py](src/policy_harness/inbox.py)、[budgets.py](src/policy_harness/budgets.py) 与 [evidence.py](src/policy_harness/evidence.py) 处理流缺口、重试和独立证据。
+- [resolver.py](src/policy_harness/resolver.py)、[briefs.py](src/policy_harness/briefs.py) 与 [verifier.py](src/policy_harness/verifier.py) 处理绑定、阶段简报与进度提交。
 - [Harness Core 设计](../../docs/harness-design.md)
 - [协议 v1](../../docs/protocol-v1.md)
 - [core-execution HTTP 绑定](../../contracts/v1/openapi.yaml)
 
 ## 变更记录 (Changelog)
+
+- 2026-11-30：M1 完成 A01、A02 空手分支以及故障恢复的进程内验收。
 
 - 2026-11-29：M0 工程底座完成；契约、摘要、时钟与 S1 客户端已有实现、严格类型检查及单元测试。
 

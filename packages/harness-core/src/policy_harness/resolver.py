@@ -16,6 +16,54 @@ class BoundCall:
     fields: Wire
 
 
+def primary_contact_source(body: Wire, resource: Wire, selector: Wire) -> Wire:
+    candidates: list[Wire] = []
+    for sensor in body["sensors"]:
+        if (
+            selector["information_kind"] not in sensor["information"]
+            or any(
+                sensor.get(k) != selector[k]
+                for k in (
+                    "measurement_method",
+                    "sensing_location",
+                    "contact_localization",
+                )
+            )
+            or not sensor["available"]
+            or resource["kind"] != selector["resource_kind"]
+        ):
+            continue
+        channels = sensor.get("channels", [])
+        if [c["channel_id"] for c in channels] != selector["channel_ids"]:
+            continue
+        if any(
+            c.get("measured_resource_id", sensor["resource_id"])
+            != resource["resource_id"]
+            or c["units"] != selector["raw_units"]
+            or c["range"] != selector["raw_range"]
+            or c["quantity"] != selector["quantity"]
+            or c["raw_type"] != selector["raw_type"]
+            for c in channels
+        ):
+            continue
+        axes = resource.get("axis_roles", {})
+        expected = [
+            axes.get(selector["channel_axis_roles"][c["channel_id"]]) for c in channels
+        ]
+        if (
+            None in expected
+            or len(set(expected)) != len(channels)
+            or [c.get("axis_id") for c in channels] != expected
+        ):
+            continue
+        candidates.append(sensor)
+    if len(candidates) != 1:
+        raise Blocked(
+            "NEED_EVIDENCE", "primary contact stream is unavailable or ambiguous"
+        )
+    return candidates[0]
+
+
 class Resolver:
     def __init__(
         self,
@@ -34,6 +82,8 @@ class Resolver:
     ) -> BoundCall:
         card = self.registry.get(node.capability)
         body = {key: ctx.body[key] for key in ("body_id", "profile_revision")}
+        if task["intent"].get("body_ref", body) != body:
+            raise Blocked("UNAUTHORIZED", "body revision outside requested scope")
         self.authorization.require(
             task["principal"],
             body["body_id"],
@@ -114,9 +164,14 @@ class Resolver:
                 if resources.get(child, {}).get("parent_resource_id") != parent:
                     raise Blocked("BLOCKED", "mounted resource mismatch")
             else:
-                key = sha256_digest(
-                    [body, card["schema_digest"], bindings, node.params, predicate]
-                )
+                scope = [body, card["schema_digest"], bindings, node.params, predicate]
+                if predicate["id"] == "generic/contact_evidence_available@2":
+                    role, selector, _ = predicate["args"]
+                    sensor = primary_contact_source(
+                        ctx.body, resources[ctx.roles[role]], selector
+                    )
+                    scope.append([sensor["sensor_id"], sensor["calibration_rev"]])
+                key = sha256_digest(scope)
                 evidence = ctx.qualifications.get(key)
                 if (
                     evidence is None
@@ -151,7 +206,11 @@ class Resolver:
             "forbidden_targets": [ctx.entities[e] for e in intent["forbidden"]],
             "observation_refs": list(dict.fromkeys(refs)),
             "timeout": {
-                k: card["limits"][k] for k in ("max_runtime_ms", "start_within_ms")
+                k: min(
+                    card["limits"][k],
+                    intent.get("limits", {}).get(k, card["limits"][k]),
+                )
+                for k in ("max_runtime_ms", "start_within_ms")
             },
             "safety": {
                 "constraints": {},

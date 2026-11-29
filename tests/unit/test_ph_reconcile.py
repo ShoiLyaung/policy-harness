@@ -50,13 +50,14 @@ def test_reconcile_absence_requires_fresh_complete_read(rig):
     inv = json.loads(row["invocation"])
     r.provider.inject("createExecution", "before", 404)
     r.executor.reconciler.prior_grants = lambda i, e: (
-        i["invocation_id"] not in r.provider.payloads
+        i["invocation_id"] not in r.s0.prior_grants
     )
     r.driver.run_until_idle()
     early = r.api.stream_task_events("user", r.task)[-1]["data"]
     assert early["status"] == "ABSENT"
     r.clock.advance(inv["start_deadline"]["t"] - r.clock.now().t)
     assert not absence_proven(inv, early, r.clock, lambda i, e: True)
+    r.clock.advance(1)
     assert r.driver.step()
     late = r.api.stream_task_events("user", r.task)[-1]["data"]
     assert not absence_proven(inv, late, r.clock, lambda i, e: False)

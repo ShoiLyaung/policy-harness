@@ -14,3 +14,32 @@ def test_outbox_freeze_before_send(rig):
     r.driver.run_until_idle()
     assert r.store.task(r.task)["state"] == "BLOCKED"
     assert r.provider.activations == 0
+
+
+def test_outbox_conflicting_scope_stays_fenced(rig_factory):
+    from policy_harness.plan import PlanGraph, PlanNode
+
+    r = rig_factory(
+        lambda _: {
+            "primary": PlanGraph(
+                (
+                    PlanNode(
+                        "move",
+                        "sim.move_unloaded",
+                        "sim/approach@1",
+                        {"target_id": "cup.red", "destination_id": "shelf"},
+                    ),
+                ),
+                "move",
+                "sim/approach@1",
+            )
+        }
+    )
+    r.provider.inject("createExecution", "before", 500)
+    r.driver.run_until_idle()
+    other = r.api.submit_task("user", "other", r.intent).task_id
+    r.driver.run_until_idle()
+    assert r.store.task(other)["state"] == "BLOCKED"
+    assert (
+        r.provider.activations == 0 and r.provider.calls.count("createExecution") == 1
+    )

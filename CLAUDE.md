@@ -26,7 +26,7 @@ S2 的调度、证据提交与恢复边界见 [Harness Core 设计](docs/harness
 
 Policy Harness 是三层架构中 System 2（S2）的实现仓。S2 由宿主 Adapter、Harness Core 和可替换的基础模型组成：Core 理解意图、规划分解、委派子任务、验证物理效果并决定恢复；S1 策略服务在受理范围内执行局部策略；S0 管理本地实时控制与写权限；外部 Monitor 提供观测并在需要复核时发出中断。系统边界以总仓 [README](../README.md) 为准。
 
-本仓发布 Policy Interface Protocol v1 的公共契约，并提供独立契约测试与 Harness Core 的 M0 工程底座。
+本仓发布 Policy Interface Protocol v1 的公共契约，并提供独立契约测试与 Harness Core 的 M0 工程底座与 M1 进程内闭环。
 
 - `contracts/v1/`：18 个 JSON Schema 2020-12 对象定义、28 个协议示例，以及 `core-execution` 的 OpenAPI 3.1 绑定（`1.0.0-alpha`，报文 `protocol_version: 1.0.0`）。
 - `tests/contract/`：pytest 契约套件，验证 Schema、示例与 HTTP 绑定自洽，并检查 Schema 无法表达的跨对象联结。
@@ -91,7 +91,7 @@ graph TD
 
 | 路径 | 类型 | 语言与格式 | 职责 | 状态 | 文档 |
 |---|---|---|---|---|---|
-| `packages/harness-core/` | 实现包 | Python，src 布局，包名 `policy_harness` | S2 Harness Core | M0 已实现六项操作的校验与传输端口 | [harness-core](packages/harness-core/CLAUDE.md) |
+| `packages/harness-core/` | 实现包 | Python，src 布局，包名 `policy_harness` | S2 Harness Core | M1 已实现进程内调度、验证、隔离与对账 | [harness-core](packages/harness-core/CLAUDE.md) |
 | `adapters/codex-mcp/`、`adapters/dsh-plugin/` | 宿主 Adapter | 未定，可按宿主独立选择 | 宿主请求到 Core API 的映射 | 占位，仅 `.gitkeep` | [adapters](adapters/CLAUDE.md) |
 | `contracts/v1/schemas/` | 公共契约 | JSON Schema 2020-12 | 18 个对象定义，分组见下表 | 受总仓登记约束：不在本仓直接修改，也不新建文件 | [common.schema.json](contracts/v1/schemas/common.schema.json) |
 | `contracts/v1/examples/` | 公共契约 | JSON | 28 个两端共用的协议示例，命名为 `<schema>.<场景>.json` | 同上 | [execution.running.json](contracts/v1/examples/execution.running.json) |
@@ -169,8 +169,22 @@ git diff --check && git diff --cached --check
 ## 扫描覆盖与缺口
 
 - 初始化扫描时已跟踪文件 71 个。全文或主要段落已读 15 个；18 个 Schema 只抽取了 `$id` 与顶层 `$defs`；28 个示例、3 个旧版 fixture 与 7 个 `.gitkeep` 只记录路径。
-- 缺口：Core 的持久化、执行循环与宿主 API 属后续里程碑；两个 Adapter 与顶层 `examples/` 为空；未绑定 `prediction`、`body-modes`、`monitor-events` 的 HTTP；协议遗留问题中具体 HTTP 状态码尚未固定。
+- 缺口：真实 HTTP 传输与宿主接入属后续里程碑；两个 Adapter 与顶层 `examples/` 为空；未绑定 `prediction`、`body-modes`、`monitor-events` 的 HTTP；协议遗留问题中具体 HTTP 状态码尚未固定。
+
+## M1 场景验收
+
+从子仓根目录运行下列命令。独立克隆可通过 `PH_SCENARIOS_DIR` 指定总仓场景目录，缺少目录时仅跳过依赖场景的测试。`PH_REQUIRE_SCENARIOS=1` 将该缺失视为错误。
+
+```bash
+PH_REQUIRE_SCENARIOS=1 python -m pytest -rs
+PH_SCENARIOS_DIR=/nonexistent python -m pytest -rs tests/unit -k scn
+(cd .. && python tools/checks/run_all.py)
+```
+
+A01、A02 与故障向量使用独立的 S1、S0、Monitor 和世界观测替身。各不变量由[实现测试索引](tests/unit/test_ph_invariants.py)关联到具体测试。
 
 ## 变更记录 (Changelog)
+
+- 2026-11-30：M1 进程内闭环与场景测试完成。
 
 - 2026-11-29 04:31:40：初始化扫描。原「设计依据」「契约变更」「验证」三节原样保留；在其后追加项目概览、架构总览、模块结构图、模块索引、运行与开发、测试策略、编码规范、AI 使用指引与扫描覆盖；新建 [adapters](adapters/CLAUDE.md)、[harness-core](packages/harness-core/CLAUDE.md)、[contract](tests/contract/CLAUDE.md) 三份模块文档。

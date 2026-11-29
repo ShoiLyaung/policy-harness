@@ -109,6 +109,10 @@ class Store:
                 and doc.get("result") != previous["result"]
             ):
                 raise ValueError("terminal result cannot change")
+        self.db.execute(
+            "INSERT INTO body_snapshots(inv,evidence) VALUES(?,?)",
+            (inv, jcs_bytes(doc["core_evidence"])),
+        )
         ledger = jcs_bytes({k: v for k, v in doc.items() if k != "core_evidence"})
         key = (doc["execution_id"], doc["revision"])
         self.db.execute(

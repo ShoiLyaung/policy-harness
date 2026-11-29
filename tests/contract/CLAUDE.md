@@ -60,6 +60,8 @@ python3 tools/checks/run_all.py   # 先跑本套件，再跑总仓交叉检查
 
 ## 测试与质量
 
+M1 运行时替身、SQLite 故障注入与场景验证放在同级 `tests/unit/`，见[断言归属](../unit/scenario/ownership.py)和[不变量索引](../unit/test_ph_invariants.py)。
+
 - 当前共 6 个测试文件、10 个测试函数，全部基于真实契约文件，没有 mock。
 - 测试会读取 [协议 v1](../../docs/protocol-v1.md) 与 [Harness Core 设计](../../docs/harness-design.md) 原文：删改其中被断言的术语（例如 `resync_checkpoint`、`GRACE_EXPIRED`、`先推后派`、`D8`）或 `obs.asr.01` 代码块会导致失败。
 - `docs/` 与 `contracts/v1/schemas/` 下的任何文件（含新建文件）都会被扫描禁用词汇，因此不要在这两个目录放 CLAUDE.md 等说明文件。

@@ -1,7 +1,7 @@
 import pytest
 
 from .scenario.loader import fixed_graph, load_case
-from .scenario.projection import records
+from .scenario.projection import project, records
 
 
 @pytest.fixture
@@ -119,10 +119,10 @@ def test_f01b_retry_budget(a01, example, attach_inbox, scenarios_dir, receipt_fi
         {
             "irq": (irq["cursor"], irq["data"]),
             "applied": (applied["cursor"], applied["data"]),
-            "spent": (spent["cursor"], {"同条件": "已耗尽"}),
-            "deny": (deny["cursor"], {"同条件新调用": "未派发"}),
-            "changed": (change["cursor"], {"工况": "变化已核实"}),
-            "replan": (replan["cursor"], {"入口": "变化条件已对账"}),
+            "spent": project(spent),
+            "deny": project(deny),
+            "changed": project(change),
+            "replan": project(replan),
         },
         external={"hold", "cause", "requested"},
     )

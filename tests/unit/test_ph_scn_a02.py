@@ -5,6 +5,7 @@ import pytest
 from policy_harness.inbox import Confirmation
 
 from .scenario.loader import fixed_graph, load_case
+from .scenario.projection import project
 from .scenario.vectors import assert_vector, vector
 from .test_ph_crash_matrix import SimulatedCrash, restart
 from .test_ph_reconcile import frozen
@@ -180,8 +181,8 @@ def test_f02a_checkpoint(a02_factory, example, attach_inbox, cut):
     assert_vector(
         vector(r.case, "F02a"),
         {
-            "confirmed": (confirm["cursor"], {"意图状态": "已确认"}),
-            "resume": (resume["cursor"], {"恢复状态": "允许新修订派发"}),
+            "confirmed": project(confirm),
+            "resume": project(resume),
         },
     )
     r.driver.run_until_idle()
@@ -244,9 +245,18 @@ def test_f02b_partial_clearance_before_reuse(a02_factory, example):
         {
             "pending": (pending["cursor"], pending["data"]),
             "fault": (fault["cursor"], fault["data"]),
-            "fence": (fence["cursor"], {"处置": "仍隔离"}),
-            "cleared": (cleared["cursor"], {"依据": "匹配原故障和资源的 S0 恢复凭据"}),
-            "reuse": (reuse["cursor"], {"资源": "RH"}),
+            "fence": project(fence),
+            "cleared": project(cleared),
+            "reuse": (
+                reuse["cursor"],
+                {
+                    "资源": next(
+                        r["resource_id"]
+                        for r in reuse["data"]["result"]["resource_dispositions"]
+                        if r["resource_id"] == cleared["data"]["resource_id"]
+                    )
+                },
+            ),
         },
         external={"authoritative"},
     )
@@ -265,3 +275,47 @@ def test_a02_stale_terminal_cannot_commit(a02_factory, example):
         r.store.task(r.task)["revision"] == 2
         and r.store.task(r.task)["state"] == "PLANNING"
     )
+
+
+def test_f02c_live_blue_refresh(a02_factory, example):
+    from policy_harness.canonical import brief_content_digest
+
+    r = a02_factory()
+    red = interrupt(r, example)
+    old = r.monitor.messages[0]
+    drain_cancel(r)
+    assert r.inbox.complete_resync(r.task)
+    while not r.store.db.execute(
+        "SELECT 1 FROM attempts WHERE node='new' AND state='ADMITTED'"
+    ).fetchone():
+        assert r.driver.step()
+    initial = r.monitor.messages[-1]
+    r.monitor.reboot(r.clock)
+    r.monitor.receive(old)
+    before = len(r.monitor.messages)
+    r.clock.advance(r.executor.briefs.period_ns)
+    assert r.driver.step()
+    refresh = r.monitor.messages[-1]
+    r.registry.contracts.validate("./schemas/monitoring-brief.schema.json", refresh)
+    for k in ("issued_at", "command_seq", "brief_id", "content_digest"):
+        assert refresh[k] == initial[k]
+    assert refresh["content_digest"] == brief_content_digest(refresh)
+    assert refresh["phase"]["execution_id"] and refresh["phase"]["goal_revision"] == 2
+    assert refresh["producer"]["sequence"] > initial["producer"]["sequence"]
+    assert (
+        refresh["sent_at"]["t"] > initial["sent_at"]["t"]
+        and refresh["valid_until"]["t"] > initial["valid_until"]["t"]
+    )
+    assert (
+        sum(
+            m.get("operation") == "REVOKE"
+            and m["phase"]["invocation_id"] == old["phase"]["invocation_id"]
+            for m in r.monitor.messages
+        )
+        == 1
+    )
+    assert all(
+        m["phase"].get("execution_id") != red for m in r.monitor.messages[before:]
+    )
+    r.driver.run_until_idle()
+    assert r.store.task(r.task)["state"] == "SUCCESS"

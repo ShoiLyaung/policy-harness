@@ -3,7 +3,7 @@ import pytest
 
 def test_api_identity_and_events(rig):
     r = rig
-    assert r.api.submit_task("user", "submit", r.intent) == r.task
+    assert r.api.submit_task("user", "submit", r.intent).task_id == r.task
     with pytest.raises(ValueError):
         r.api.submit_task("user", "submit", {**r.intent, "target": "other"})
     with pytest.raises(PermissionError):

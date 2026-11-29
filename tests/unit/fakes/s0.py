@@ -3,7 +3,8 @@ from copy import deepcopy
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from policy_harness.canonical import jcs_bytes
-from policy_harness.model import timestamp
+from policy_harness.model import stamp, timestamp
+from policy_harness.runtime import definitely_before
 
 
 class FakeS0:
@@ -14,6 +15,7 @@ class FakeS0:
         self.signer = Ed25519PrivateKey.generate()
         self.clearances = []
         self.records = {}
+        self.prior_grants = set()
         self.tokens = {}
         self.generation = 0
         self.claims = {}
@@ -46,6 +48,22 @@ class FakeS0:
             ],
         }
 
+    def can_reserve(self, inv):
+        return (
+            inv["safety"]["expected_protection_epoch"] == self.epoch
+            and definitely_before(
+                self.clock.now(), stamp(inv["start_deadline"]), self.clock
+            )
+            and all(
+                not self.claims.get(b["resource_id"])
+                and (
+                    b["access"] not in ("DEPEND", "TAKEOVER")
+                    or self.tokens.get(b["resource_id"]) in inv.get("handoff_refs", [])
+                )
+                for b in inv["bindings"]
+            )
+        )
+
     def reserve(self, inv, eid):
         assert inv["safety"]["expected_protection_epoch"] == self.epoch
         for b in inv["bindings"]:
@@ -53,6 +71,7 @@ class FakeS0:
             assert not self.claims.get(rid)
             if b["access"] in ("DEPEND", "TAKEOVER"):
                 assert self.tokens[rid] in inv["handoff_refs"]
+        self.prior_grants.add(inv["invocation_id"])
         self.generation += 1
         for b in inv["bindings"]:
             rid = b["resource_id"]

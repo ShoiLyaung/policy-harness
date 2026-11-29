@@ -82,6 +82,21 @@ class FakeS1:
             self.payloads[identity] = inv
             if record["status"] != "ADMITTED":
                 return response(record)
+            self.admissions[identity] = {
+                "protocol_version": "1.0.0",
+                "invocation_id": identity,
+                "status": "PENDING",
+            }
+            if not self.s0.can_reserve(inv):
+                denied = {
+                    "protocol_version": "1.0.0",
+                    "invocation_id": identity,
+                    "status": "REJECTED",
+                    "reason_code": "admission/body_unavailable",
+                }
+                self.admissions[identity] = denied
+                return response(denied)
+            self.admissions[identity] = record
             self.s0.reserve(inv, eid)
             self.activations += 1
             self.executions[eid] = {
@@ -94,7 +109,16 @@ class FakeS1:
                 "admitted_at": now,
                 "started_at": now,
                 "updated_at": now,
-                "leases": [],
+                "leases": [
+                    {
+                        **b,
+                        "execution_id": eid,
+                        "controller_epoch": 3,
+                        "generation": self.s0.generation,
+                        "expires_at": inv["start_deadline"],
+                    }
+                    for b in inv["bindings"]
+                ],
                 "cancel": {"state": "NONE"},
                 "core_evidence": self.s0.evidence(),
             }
@@ -173,6 +197,7 @@ class FakeS1:
             revision=doc["revision"] + 1,
             updated_at=now,
             terminal_at=now,
+            leases=[],
             core_evidence=self.s0.evidence(),
         )
         if canceled and not fault:

@@ -7,6 +7,9 @@ CREATE TABLE IF NOT EXISTS tasks(
 CREATE TABLE IF NOT EXISTS client_requests(
  principal TEXT, operation TEXT, key TEXT, digest TEXT NOT NULL, task TEXT REFERENCES tasks,
  PRIMARY KEY(principal,operation,key));
+CREATE TABLE IF NOT EXISTS goal_revisions(task TEXT REFERENCES tasks,rev INTEGER,intent BLOB NOT NULL,PRIMARY KEY(task,rev));
+CREATE TABLE IF NOT EXISTS graphs(task TEXT REFERENCES tasks,rev INTEGER,graph BLOB NOT NULL,PRIMARY KEY(task,rev));
+CREATE TABLE IF NOT EXISTS body_snapshots(seq INTEGER PRIMARY KEY,inv TEXT REFERENCES attempts,evidence BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS nodes(
  task TEXT REFERENCES tasks, rev INTEGER, node TEXT, state TEXT NOT NULL,
  PRIMARY KEY(task,rev,node));
@@ -24,6 +27,7 @@ CREATE TABLE IF NOT EXISTS task_events(
 CREATE INDEX IF NOT EXISTS events_by_task ON task_events(task,offset);
 CREATE TABLE IF NOT EXISTS briefs(inv TEXT PRIMARY KEY REFERENCES attempts, due INTEGER, closed INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS admission_reads(seq INTEGER PRIMARY KEY,inv TEXT REFERENCES attempts,operation TEXT,payload BLOB);
+CREATE TABLE IF NOT EXISTS pending_execution_reads(inv TEXT PRIMARY KEY REFERENCES attempts);
 CREATE TABLE IF NOT EXISTS read_schedule(inv TEXT PRIMARY KEY REFERENCES attempts,due INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS cancel_intents(key TEXT PRIMARY KEY,inv TEXT REFERENCES attempts,cause TEXT,
  state TEXT NOT NULL,due INTEGER NOT NULL DEFAULT 0,suppressed INTEGER DEFAULT 0, UNIQUE(inv,cause));
@@ -32,6 +36,7 @@ CREATE TABLE IF NOT EXISTS inbox(producer TEXT,boot TEXT,seq INTEGER,task TEXT R
  processed INTEGER NOT NULL,PRIMARY KEY(producer,boot,seq));
 CREATE TABLE IF NOT EXISTS resync_checkpoints(task TEXT REFERENCES tasks,rev INTEGER,producer TEXT,boot TEXT,old_cursor INTEGER,
  baseline INTEGER,processed INTEGER,high INTEGER,cause TEXT,active INTEGER NOT NULL DEFAULT 0,evidence BLOB,PRIMARY KEY(task,rev));
+CREATE TABLE IF NOT EXISTS baseline_holds(body TEXT,event TEXT,protection TEXT,PRIMARY KEY(body,event));
 CREATE TABLE IF NOT EXISTS resource_fences(body TEXT,resource TEXT,cause TEXT,inv TEXT REFERENCES attempts,PRIMARY KEY(body,resource,cause));
 CREATE TABLE IF NOT EXISTS brief_controls(inv TEXT PRIMARY KEY REFERENCES attempts,operation TEXT);
 CREATE TABLE IF NOT EXISTS task_fences(task TEXT REFERENCES tasks,rev INTEGER,cause TEXT,PRIMARY KEY(task,rev,cause));

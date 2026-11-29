@@ -10,6 +10,7 @@ class FakeMonitor:
     def push(self, message):
         doc = json.loads(message)
         self.messages.append(doc)
+        self.receive(doc)
         self.trace.append(
             (doc.get("operation", "BRIEF"), doc["phase"]["invocation_id"])
         )
@@ -51,3 +52,16 @@ class FakeMonitor:
         }
         self.protection_requests.append(req)
         return req
+
+    def reboot(self, clock, error_bound_ns=0):
+        self.start_stream(boot="monitor.next")
+        self.boot_time = clock.now().t
+        self.clock_error_ns = error_bound_ns
+        self.offline_audit = []
+
+    def receive(self, doc):
+        if hasattr(self, "boot_time") and "sent_at" in doc:
+            if doc["sent_at"]["t"] < self.boot_time - self.clock_error_ns:
+                self.offline_audit.append(("old_snapshot", doc["brief_id"]))
+            else:
+                self.offline_audit.append(("fresh_snapshot", doc["brief_id"]))

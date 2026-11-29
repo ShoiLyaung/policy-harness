@@ -1,7 +1,16 @@
+import json
+from dataclasses import dataclass
+
 from .audit import events
 from .canonical import jcs_bytes, sha256_digest
 from .model import Wire
 from .store import Store
+
+
+@dataclass(frozen=True)
+class TaskAccepted:
+    task_id: str
+    status: str = "ACCEPTED"
 
 
 class CoreAPI:
@@ -19,14 +28,31 @@ class CoreAPI:
             raise ValueError("client request identity conflict")
         return str(row[1])
 
-    def submit_task(self, principal: str, client_request_id: str, intent: Wire) -> str:
+    def submit_task(
+        self,
+        principal: str,
+        client_request_id: str,
+        intent: Wire,
+        *,
+        body: Wire | None = None,
+        limits: Wire | None = None,
+    ) -> TaskAccepted:
+        intent = dict(intent)
+        if body is not None:
+            intent["body_ref"] = body
+        if limits is not None:
+            if set(limits) - {"start_within_ms", "max_runtime_ms"} or any(
+                type(v) is not int or v <= 0 for v in limits.values()
+            ):
+                raise ValueError("unsupported task limits")
+            intent["limits"] = limits
         digest = sha256_digest(intent)
         if not principal or not client_request_id:
             raise ValueError("principal and request ID required")
         with self.store.transaction():
             existing = self._request(principal, "submit", client_request_id, digest)
             if existing is not None:
-                return existing
+                return TaskAccepted(existing)
             task = self.store.new("task")
             self.store.db.execute(
                 "INSERT INTO tasks VALUES(?,?,?,1,'PLANNING',NULL,NULL)",
@@ -36,8 +62,11 @@ class CoreAPI:
                 "INSERT INTO client_requests VALUES(?,?,?,?,?)",
                 (principal, "submit", client_request_id, digest, task),
             )
+            self.store.db.execute(
+                "INSERT INTO goal_revisions VALUES(?,1,?)", (task, jcs_bytes(intent))
+            )
             self.store.event(task, "submitted", {"revision": 1})
-            return task
+            return TaskAccepted(task)
 
     def query_task(self, principal: str, task_id: str, min_revision: int = 0) -> Wire:
         task = self.store.task(task_id)
@@ -45,6 +74,26 @@ class CoreAPI:
             raise PermissionError(task_id)
         if task["revision"] < min_revision:
             raise LookupError("requested revision is not available")
+        task["nodes"] = dict(
+            self.store.db.execute(
+                "SELECT node,state FROM nodes WHERE task=? AND rev=?",
+                (task_id, task["revision"]),
+            )
+        )
+        task["verifications"] = [
+            json.loads(r[0])
+            for r in self.store.db.execute(
+                "SELECT doc FROM verifications WHERE task=? AND rev=? ORDER BY rowid",
+                (task_id, task["revision"]),
+            )
+        ]
+        task["resource_fences"] = [
+            dict(r)
+            for r in self.store.db.execute(
+                "SELECT f.* FROM resource_fences f JOIN attempts a ON a.inv=f.inv WHERE a.task=?",
+                (task_id,),
+            )
+        ]
         return task
 
     def cancel_task(self, principal: str, task_id: str, client_request_id: str) -> str:

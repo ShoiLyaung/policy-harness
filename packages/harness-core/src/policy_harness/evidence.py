@@ -23,6 +23,8 @@ def historical_join(execution: Wire, source: ContextSource) -> bool:
         source.controller_record(summary["record_id"]) != summary
         or summary["execution_id"] != execution["execution_id"]
         or summary["body_id"] != execution["body_ref"]["body_id"]
+        or ("started_at" in execution) != summary["activated"]
+        or result["quiescence"]["measured_state_ref"] != summary["state_ref"]
         or result["terminal_state"] != execution["state"]
     ):
         return False
@@ -41,7 +43,8 @@ def historical_join(execution: Wire, source: ContextSource) -> bool:
         ):
             return False
         if row["disposition"] == "TRANSFERRED" and (
-            row["new_generation"] != original["final_generation"]
+            row["new_generation"] <= max(g["generation"] for g in original["grants"])
+            or row["new_generation"] != original["final_generation"]
             or row["recipient_owner"] != original["final_owner"]
         ):
             return False

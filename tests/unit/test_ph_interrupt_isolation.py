@@ -25,7 +25,7 @@ def test_interrupt_isolation_stalled_planner(rig, attach_inbox, example):
     with ThreadPoolExecutor(max_workers=1) as pool:
         try:
             r.driver.planner = ThreadPlanner(pool, stalled)
-            second = r.api.submit_task("user", "second", r.intent)
+            second = r.api.submit_task("user", "second", r.intent).task_id
             assert r.driver.step() and entered.wait(2)
             inbox = attach_inbox(r)
             inbox.subscribe("monitor.local", "monitor.01", 16)

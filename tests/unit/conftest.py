@@ -145,7 +145,7 @@ def rig_factory(contracts, tmp_path, example):
         driver = Driver(executor, planner)
         api = CoreAPI(store)
         intent = {"plan": "primary", "target": "cup.red", "forbidden": ["cup.blue"]}
-        task = api.submit_task(principal, "submit", intent)
+        task = api.submit_task(principal, "submit", intent).task_id
         return SimpleNamespace(
             clock=clock,
             s0=s0,

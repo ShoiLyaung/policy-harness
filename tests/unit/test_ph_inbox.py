@@ -64,3 +64,30 @@ def test_inbox_replay_cut_retains_freeze(rig, attach_inbox, example):
         r.store.db.execute("SELECT processed FROM resync_checkpoints").fetchone()[0]
         == 4
     )
+
+
+def test_inbox_unknown_baseline_waits_for_actual_scope(rig, attach_inbox, example):
+    from .test_ph_reconcile import frozen
+
+    r = rig
+    frozen(r)
+    inbox = attach_inbox(r)
+    msg = example("event.baseline-fall-idle")
+    p = msg["producer"]
+    inbox.subscribe(p["id"], p["boot_id"], p["sequence"] - 1)
+    inbox.ingest(r.task, p["id"], msg)
+    r.driver.run_until_idle()
+    assert (
+        r.provider.activations == 0
+        and not r.store.db.execute("SELECT 1 FROM cancel_intents").fetchone()
+    )
+    receipt = r.s0.protect(
+        {
+            "level": "STOP_LATCHED",
+            "event_ref": msg["event_id"],
+            "protection_id": msg["protection_ref"],
+            "scope": msg["scope"],
+        }
+    )
+    inbox.ingest_protection(r.task, r.s0.source["id"], receipt)
+    assert not r.store.db.execute("SELECT 1 FROM baseline_holds").fetchone()

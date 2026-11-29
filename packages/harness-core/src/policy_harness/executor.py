@@ -11,7 +11,7 @@ from .model import Blocked, Truth, Wire, stamp, timestamp
 from .plan import PlanGraph, PlanNode
 from .reconcile import Reconciler
 from .resolver import Resolver
-from .runtime import Clock, definitely_before
+from .runtime import Clock, definitely_before, is_fresh
 from .s1.client import CoreExecutionClient
 from .store import Store
 from .verifier import Verifier
@@ -207,24 +207,52 @@ class Executor:
         refreshed = self.resolver.resolve(
             task, node, self.world.snapshot(task), self.tokens(task)
         )
+        refreshed_fields = dict(refreshed.fields)
+        for field in ("targets", "forbidden_targets"):
+            if any(
+                not is_fresh(
+                    stamp(e["observed_at"]), self.resolver.max_age_ns, self.clock
+                )
+                for e in inv[field]
+            ):
+                raise Blocked("NEED_EVIDENCE", "frozen entity evidence expired")
+            old = [
+                {k: v for k, v in e.items() if k != "observed_at"} for e in inv[field]
+            ]
+            new = [
+                {k: v for k, v in e.items() if k != "observed_at"}
+                for e in refreshed_fields.pop(field)
+            ]
+            if old != new:
+                raise Blocked("NEED_EVIDENCE", "frozen entity binding changed")
         if not definitely_before(
             self.clock.now(), stamp(inv["start_deadline"]), self.clock
-        ) or any(inv[k] != v for k, v in refreshed.fields.items()):
+        ) or any(inv[k] != v for k, v in refreshed_fields.items()):
             raise Blocked(
                 "BLOCKED", "frozen binding, epoch, or deadline no longer current"
             )
-        resources = {b["resource_id"] for b in inv["bindings"]}
+        resources = {b["resource_id"]: b["access"] for b in inv["bindings"]}
         for other in self.store.db.execute(
             """SELECT invocation FROM attempts WHERE inv!=? AND state IN
-                   ('CREATE_POSSIBLY_SENT','UNKNOWN','PENDING','ADMITTED','VERIFY')""",
+                   ('CREATE_POSSIBLY_SENT','UNKNOWN','PENDING','ADMITTED','VERIFY','RECOVER')""",
             (row["inv"],),
         ):
             previous = json.loads(other[0])
-            if previous["body_ref"] == inv["body_ref"] and resources.intersection(
-                b["resource_id"] for b in previous["bindings"]
+            if previous["body_ref"] == inv["body_ref"] and any(
+                b["resource_id"] in resources
+                and (
+                    b["access"] in ("DRIVE", "TAKEOVER")
+                    or resources[b["resource_id"]] in ("DRIVE", "TAKEOVER")
+                )
+                for b in previous["bindings"]
             ):
                 raise Blocked("NEED_EVIDENCE", "overlapping unresolved attempt")
         with self.store.transaction():
+            if self.store.db.execute(
+                "SELECT 1 FROM baseline_holds WHERE body=?",
+                (inv["body_ref"]["body_id"],),
+            ).fetchone():
+                return
             if not self.store.db.execute(
                 """UPDATE attempts SET state='CREATE_POSSIBLY_SENT' WHERE inv=? AND state='FROZEN'
                 AND EXISTS(SELECT 1 FROM tasks WHERE id=attempts.task AND revision=attempts.rev AND state='ACTIVE')""",
@@ -232,7 +260,6 @@ class Executor:
             ).rowcount:
                 return
             self.store.event(task["id"], "create_send", {"invocation_id": row["inv"]})
-        self.check_fences(inv)
         self.crash("after_send_intent")
         reply = self.client.create(row["invocation"], key=row["key"])
         with self.store.transaction():
@@ -319,12 +346,32 @@ class Executor:
             return
         with self.store.transaction():
             self.store.apply_execution(row["inv"], reply)
+            self.store.db.execute(
+                "DELETE FROM pending_execution_reads WHERE inv=?", (row["inv"],)
+            )
             self.store.event(row["task"], "execution_read", dict(reply.value))
             if "result" in reply.value:
                 self.store.db.execute(
                     "UPDATE attempts SET state='VERIFY' WHERE inv=?", (row["inv"],)
                 )
 
+        if "result" not in reply.value:
+            view = reply.value["core_evidence"]
+            if (
+                view.get("availability") != "AVAILABLE"
+                or view["boot_fenced"]
+                or view["protection_epoch"]
+                != inv["safety"]["expected_protection_epoch"]
+            ):
+                self.block(
+                    self.store.task(row["task"]),
+                    {
+                        "status": "NEED_EVIDENCE",
+                        "reason": "body epoch or availability changed",
+                    },
+                )
+                self.delivery(row, "REVOKE")
+                return
         if "result" in reply.value:
             self.crash("after_terminal_commit")
             self.delivery(row, "END")

@@ -99,13 +99,25 @@ def test_transport_invariance_seeded_workflows(rig):
         r.provider.activations = 0
         db = r.store.db
         with r.store.transaction():
-            for table in ("read_schedule", "execution_revisions", "cancel_intents"):
+            for table in (
+                "read_schedule",
+                "pending_execution_reads",
+                "admission_reads",
+                "body_snapshots",
+                "execution_revisions",
+                "cancel_intents",
+            ):
                 db.execute("DELETE FROM " + table)
             db.execute("UPDATE attempts SET state='FROZEN',execution=NULL,latest=NULL")
             db.execute("UPDATE tasks SET state='ACTIVE'")
-        r.provider.inject("createExecution", "after" if after else "before", faults[0])
-        r.driver.step()
-        assert state(r) == ("UNKNOWN", None, None)
+        if faults:
+            r.provider.inject(
+                "createExecution", "after" if after else "before", faults[0]
+            )
+        if after or faults:
+            r.driver.step()
+        if faults:
+            assert state(r) == ("UNKNOWN", None, None)
         for code in faults[1:]:
             r.provider.inject("lookupInvocation", "before", code)
             r.executor.reconciler.lookup(
@@ -115,9 +127,10 @@ def test_transport_invariance_seeded_workflows(rig):
         r.executor.reconciler.lookup(db.execute("SELECT * FROM attempts").fetchone())
         if after:
             row = db.execute("SELECT * FROM attempts").fetchone()
-            r.provider.inject("getExecution", "after", faults[-1])
-            r.executor.read(row)
-            assert state(r)[2] is None
+            if faults:
+                r.provider.inject("getExecution", "after", faults[-1])
+                r.executor.read(row)
+                assert state(r)[2] is None
             r.executor.read(row)
             r.api.cancel_task(
                 "user",
@@ -125,13 +138,18 @@ def test_transport_invariance_seeded_workflows(rig):
                 "cancel."
                 + str(db.execute("SELECT COUNT(*) FROM task_events").fetchone()[0]),
             )
-            r.provider.inject("cancelExecution", "after", faults[0])
+            if faults:
+                r.provider.inject("cancelExecution", "after", faults[0])
             r.executor.reconciler.cancel_step()
             db.execute("UPDATE cancel_intents SET due=0")
             r.executor.reconciler.cancel_step()
-        st, eid, latest = state(r)
+        _, eid, latest = state(r)
         return (
-            st,
+            json.loads(
+                db.execute(
+                    "SELECT payload FROM admission_reads ORDER BY seq DESC LIMIT 1"
+                ).fetchone()[0]
+            )["status"],
             eid,
             json.loads(latest)["cancel"] if latest else None,
             r.provider.activations,
@@ -153,6 +171,6 @@ def test_transport_invariance_seeded_workflows(rig):
             )
             for c in codes
         }
-        baseline = replay([500, 500], after, ErrorPolicy())
+        baseline = replay([], after, ErrorPolicy())
         assert replay(codes, after, ErrorPolicy()) == baseline, seed
         assert replay(codes, after, ErrorPolicy(rules)) == baseline, seed
