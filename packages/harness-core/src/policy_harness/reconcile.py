@@ -140,7 +140,7 @@ class Reconciler:
     ) -> bool:
         db = self.store.db
         row = db.execute(
-            """SELECT c.*,a.execution,a.invocation,a.task FROM cancel_intents c
+            """SELECT c.*,a.execution,a.invocation,a.task,a.rev FROM cancel_intents c
             JOIN attempts a ON a.inv=c.inv WHERE a.execution IS NOT NULL AND c.state IN ('QUEUED','READ') AND c.due<=? AND (? IS NULL OR c.state=?) AND (? IS NULL OR (c.due>0)=?)
             ORDER BY c.rowid LIMIT 1""",
             (self.clock.now().t, lane, lane, retry, retry),
@@ -181,6 +181,7 @@ class Reconciler:
                                 "invocation_id": row["inv"],
                                 "execution_id": eid,
                                 "execution_state": doc["state"],
+                                "revision": row["rev"],
                                 "cancel_state": doc["cancel"]["state"],
                             },
                         )

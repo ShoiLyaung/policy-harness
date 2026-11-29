@@ -206,28 +206,10 @@ class Executor:
             if not self._prepare_send(row):
                 return
         except Blocked as exc:
-            # Only this pre-transport scope may conclude that no create was sent.
             with self.store.transaction():
-                if self.store.db.execute(
-                    """UPDATE attempts SET state='WITHDRAWN' WHERE inv=?
-                              AND state IN ('FROZEN','CREATE_POSSIBLY_SENT')""",
-                    (row["inv"],),
-                ).rowcount:
-                    self._block_in_transaction(
-                        row["task"],
-                        row["rev"],
-                        {"status": exc.gap.status, "reason": exc.gap.reason},
-                    )
-                    self.store.event(
-                        row["task"],
-                        "withdrawn_unsent",
-                        {"invocation_id": row["inv"], "reason": exc.gap.reason},
-                    )
-                    self.store.db.execute(
-                        "UPDATE cancel_intents SET state='NO_EXECUTION' WHERE inv=? AND state IN ('QUEUED','READ')",
-                        (row["inv"],),
-                    )
-                    self.store.queue_control(row["inv"], "REVOKE")
+                self._withdraw_unsent(
+                    row, {"status": exc.gap.status, "reason": exc.gap.reason}
+                )
             return
         reply = self.client.create(row["invocation"], key=row["key"])
         with self.store.transaction():
@@ -241,6 +223,28 @@ class Executor:
                 self.store.event(
                     row["task"], "uncertain_create", {"invocation_id": row["inv"]}
                 )
+
+    def _withdraw_unsent(self, row: sqlite3.Row, gap: Wire) -> None:
+        if self.store.db.execute(
+            """UPDATE attempts SET state='WITHDRAWN' WHERE inv=?
+                      AND state IN ('FROZEN','CREATE_POSSIBLY_SENT')""",
+            (row["inv"],),
+        ).rowcount:
+            self._block_in_transaction(
+                row["task"],
+                row["rev"],
+                gap,
+            )
+            self.store.event(
+                row["task"],
+                "withdrawn_unsent",
+                {"invocation_id": row["inv"], "reason": gap["reason"]},
+            )
+            self.store.db.execute(
+                "UPDATE cancel_intents SET state='NO_EXECUTION' WHERE inv=? AND state IN ('QUEUED','READ')",
+                (row["inv"],),
+            )
+            self.store.queue_control(row["inv"], "REVOKE")
 
     def _prepare_send(self, row: sqlite3.Row) -> bool:
         task = self.store.task(row["task"])
@@ -261,44 +265,72 @@ class Executor:
         if task["state"] != "ACTIVE" or task["revision"] != row["rev"]:
             raise Blocked("BLOCKED", "send fenced during brief delivery")
         self._validate_send(row, inv, task)
-        with self.store.transaction():
-            if self.store.db.execute(
-                "SELECT 1 FROM baseline_holds WHERE body=?",
-                (inv["body_ref"]["body_id"],),
-            ).fetchone():
-                return False
-            if not self.store.db.execute(
-                """UPDATE attempts SET state='CREATE_POSSIBLY_SENT' WHERE inv=? AND state='FROZEN'
-                AND EXISTS(SELECT 1 FROM tasks WHERE id=attempts.task AND revision=attempts.rev AND state='ACTIVE')
-                AND NOT EXISTS(SELECT 1 FROM inbox WHERE task=attempts.task AND kind='event' AND processed=0)""",
-                (row["inv"],),
-            ).rowcount:
-                return False
-            self.store.event(task["id"], "create_send", {"invocation_id": row["inv"]})
-        self.crash("after_send_intent")
         if not definitely_before(self.clock.now(), stamp(lease), self.clock):
             lease = self.delivery(row)
             if lease is None:
-                raise Blocked("BLOCKED", "send retired before transport handoff")
-            task = self.store.task(row["task"])
-            if task["state"] != "ACTIVE" or task["revision"] != row["rev"]:
-                raise Blocked("BLOCKED", "send retired during lease refresh")
+                raise Blocked("BLOCKED", "phase closed during brief delivery")
             self._validate_send(row, inv, task)
-            if not definitely_before(self.clock.now(), stamp(lease), self.clock):
-                raise Blocked("NEED_EVIDENCE", "brief lease elapsed during handoff")
-        # Check the committed fence even when no refresh was necessary.
-        if not self.store.db.execute(
-            """SELECT 1 FROM tasks WHERE id=? AND revision=? AND state='ACTIVE'
-                AND NOT EXISTS(SELECT 1 FROM baseline_holds WHERE body=?)
-                AND NOT EXISTS(SELECT 1 FROM inbox WHERE task=tasks.id AND kind='event' AND processed=0)""",
-            (row["task"], row["rev"], inv["body_ref"]["body_id"]),
-        ).fetchone():
-            raise Blocked("BLOCKED", "send retired before transport handoff")
         self.check_fences(inv)
+        self.crash("before_create_handoff")
+        # This commit linearizes create against CoreAPI.cancel_task on any connection.
+        # Do not hold SQLite's writer lock while calling the transport.
+        with self.store.transaction():
+            current = self.store.db.execute(
+                """SELECT a.state,t.state AS task_state,t.revision,
+                    EXISTS(SELECT 1 FROM client_requests c WHERE c.task=t.id AND c.operation='cancel') AS canceled
+                    FROM attempts a JOIN tasks t ON t.id=a.task WHERE a.inv=?""",
+                (row["inv"],),
+            ).fetchone()
+            if current["state"] != "FROZEN":
+                return False
+            if (
+                current["canceled"]
+                or current["task_state"] != "ACTIVE"
+                or current["revision"] != row["rev"]
+            ):
+                self._withdraw_unsent(
+                    row, {"status": "BLOCKED", "reason": "create fenced before handoff"}
+                )
+                return False
+            if self.store.db.execute(
+                """SELECT 1 FROM baseline_holds WHERE body=? UNION ALL
+                      SELECT 1 FROM inbox WHERE task=? AND kind='event' AND processed=0""",
+                (inv["body_ref"]["body_id"], row["task"]),
+            ).fetchone():
+                return False
+            self.check_fences(inv)
+            if not definitely_before(
+                self.clock.now(), stamp(inv["start_deadline"]), self.clock
+            ):
+                raise Blocked("BLOCKED", "start deadline elapsed before handoff")
+            if not definitely_before(self.clock.now(), stamp(lease), self.clock):
+                raise Blocked("NEED_EVIDENCE", "brief lease elapsed before handoff")
+            self.store.db.execute(
+                "UPDATE attempts SET state='CREATE_POSSIBLY_SENT' WHERE inv=?",
+                (row["inv"],),
+            )
+            self.store.event(row["task"], "create_send", {"invocation_id": row["inv"]})
+        self.crash("after_send_intent")
+        # Cancellation after the marker follows this invocation through admission
+        # or D8. A local timing failure can still prove that we never used the port.
         if not definitely_before(
             self.clock.now(), stamp(inv["start_deadline"]), self.clock
         ):
             raise Blocked("BLOCKED", "start deadline elapsed during handoff")
+        if not definitely_before(self.clock.now(), stamp(lease), self.clock):
+            lease = self.delivery(row)
+            if lease is None:
+                raise Blocked("BLOCKED", "phase closed during lease refresh")
+            self._validate_send(row, inv, task)
+            self.check_fences(inv)
+            if not definitely_before(
+                self.clock.now(), stamp(lease), self.clock
+            ) or not definitely_before(
+                self.clock.now(), stamp(inv["start_deadline"]), self.clock
+            ):
+                raise Blocked(
+                    "BLOCKED", "lease or start deadline elapsed during handoff"
+                )
         return True
 
     def _validate_send(self, row: sqlite3.Row, inv: Wire, task: Wire) -> None:

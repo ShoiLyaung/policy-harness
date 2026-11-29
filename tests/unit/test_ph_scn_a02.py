@@ -323,3 +323,38 @@ def test_f02c_live_blue_refresh(a02_factory, example):
     r.clock.advance(10_000_000)
     r.driver.run_until_idle()
     assert r.store.task(r.task)["state"] == "SUCCESS"
+
+
+def test_revision_two_cancel_excludes_revision_one_outcome(a02_factory, example):
+    r = a02_factory()
+    old = interrupt(r, example)
+    drain_cancel(r)
+    assert r.inbox.complete_resync(r.task)
+    while not r.store.db.execute(
+        "SELECT 1 FROM attempts WHERE rev=2 AND state='ADMITTED'"
+    ).fetchone():
+        assert r.driver.step()
+    r.api.cancel_task("user", r.task, "new-revision-stop")
+    r.provider.inject("cancelExecution", "before", 503)
+    drain_cancel(r)
+    assert r.provider.executions[old]["cancel"]["state"] == "COMPLETED"
+    assert r.api.query_task("user", r.task)["state"] == "CANCEL_NOT_APPLIED"
+    events = r.api.stream_task_events("user", r.task)
+    last = next(e["data"] for e in reversed(events) if e["kind"] == "cancel_finalized")
+    assert last == {
+        "revision": 2,
+        "state": "CANCEL_NOT_APPLIED",
+        "outcomes": ["NOT_APPLIED"],
+    }
+    assert any(
+        e["kind"] == "cancel_read" and e["data"]["execution_id"] == old for e in events
+    )
+    # Earlier implementations persisted the mixed-revision projection. Restore it
+    # from the original per-attempt outcomes, without changing revision-one history.
+    with r.store.transaction():
+        r.store.db.execute(
+            "UPDATE tasks SET state='CANCEL_PARTIALLY_APPLIED' WHERE id=?", (r.task,)
+        )
+    restart(r)
+    assert r.api.query_task("user", r.task)["state"] == "CANCEL_NOT_APPLIED"
+    assert r.api.stream_task_events("user", r.task)[-1]["data"] == last

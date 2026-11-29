@@ -92,13 +92,13 @@ class Store:
             (inv, operation),
         )
 
-    def _settled_cancel_state(self, task: str) -> tuple[str, list[str]]:
+    def _settled_cancel_state(self, task: str, revision: int) -> tuple[str, list[str]]:
         outcomes = sorted(
             r[0]
             for r in self.db.execute(
                 """SELECT DISTINCT c.state FROM cancel_intents c
-                    JOIN attempts a ON a.inv=c.inv WHERE a.task=?""",
-                (task,),
+                    JOIN attempts a ON a.inv=c.inv WHERE a.task=? AND a.rev=?""",
+                (task, revision),
             )
         )
         if "NOT_APPLIED" in outcomes:
@@ -110,11 +110,11 @@ class Store:
         return "CANCEL_SETTLED", outcomes
 
     def complete_ready_cancel(self, task_id: str | None = None) -> bool:
-        eligible = """SELECT t.id FROM tasks t WHERE t.state='CANCEL_REGISTERED' AND (? IS NULL OR t.id=?) AND NOT EXISTS(
+        eligible = """SELECT t.id,t.revision FROM tasks t WHERE t.state='CANCEL_REGISTERED' AND (? IS NULL OR t.id=?) AND NOT EXISTS(
                   SELECT 1 FROM attempts a JOIN briefs b ON b.inv=a.inv WHERE a.task=t.id AND
                   (a.state NOT IN ('WITHDRAWN','RECONCILED','CLOSED','REJECTED','ABSENCE_PROVEN') OR b.closed=0))
                   AND NOT EXISTS(SELECT 1 FROM attempts a JOIN cancel_intents c ON c.inv=a.inv
-                                 WHERE a.task=t.id AND c.state IN ('QUEUED','READ'))
+                                 WHERE a.task=t.id AND a.rev=t.revision AND c.state IN ('QUEUED','READ'))
                   ORDER BY t.rowid LIMIT 1"""
         scope = (task_id, task_id)
         if (
@@ -126,16 +126,20 @@ class Store:
             row = self.db.execute(eligible, scope).fetchone()
             if row is None:
                 return False
-            task = row[0]
-            state, outcomes = self._settled_cancel_state(task)
+            task, revision = row
+            state, outcomes = self._settled_cancel_state(task, revision)
             self.db.execute("UPDATE tasks SET state=? WHERE id=?", (state, task))
-            self.event(task, "cancel_finalized", {"state": state, "outcomes": outcomes})
+            self.event(
+                task,
+                "cancel_finalized",
+                {"revision": revision, "state": state, "outcomes": outcomes},
+            )
         return True
 
     @_write
     def restore_cancel_outcomes(self) -> None:
         # Recover only decisions evidenced by already-validated, persisted terminal reads.
-        rows = self.db.execute("""SELECT c.key,a.task,a.inv,a.execution,a.latest FROM cancel_intents c
+        rows = self.db.execute("""SELECT c.key,a.task,a.rev,a.inv,a.execution,a.latest FROM cancel_intents c
              JOIN attempts a ON a.inv=c.inv WHERE c.state='DONE' AND json_type(CAST(a.latest AS TEXT),'$.result')='object'
              AND json_extract(CAST(a.latest AS TEXT),'$.cancel.state') IN ('NONE','TOO_LATE')""").fetchall()
         for r in rows:
@@ -150,17 +154,22 @@ class Store:
                     "invocation_id": r["inv"],
                     "execution_id": r["execution"],
                     "execution_state": doc["state"],
+                    "revision": r["rev"],
                     "cancel_state": doc["cancel"]["state"],
                 },
             )
-        for task in {r["task"] for r in rows}:
-            state, outcomes = self._settled_cancel_state(task)
-            if self.db.execute(
-                "UPDATE tasks SET state=? WHERE id=? AND state='CANCEL_SETTLED'",
-                (state, task),
-            ).rowcount:
+        # Repair already-finalized legacy projections too, even when their
+        # individual intent outcomes were correct and only aggregation was wrong.
+        tasks = self.db.execute("""SELECT id,revision,state FROM tasks WHERE state IN
+            ('CANCEL_SETTLED','CANCEL_NOT_APPLIED','CANCEL_PARTIALLY_APPLIED')""").fetchall()
+        for t in tasks:
+            state, outcomes = self._settled_cancel_state(t["id"], t["revision"])
+            if state != t["state"]:
+                self.db.execute("UPDATE tasks SET state=? WHERE id=?", (state, t["id"]))
                 self.event(
-                    task, "cancel_finalized", {"state": state, "outcomes": outcomes}
+                    t["id"],
+                    "cancel_finalized",
+                    {"revision": t["revision"], "state": state, "outcomes": outcomes},
                 )
 
     def task(self, task_id: str) -> Wire:

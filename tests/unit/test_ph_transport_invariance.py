@@ -136,6 +136,7 @@ def test_transport_invariance_seeded_workflows(rig, monkeypatch):
             ):
                 db.execute("DELETE FROM " + table)
             db.execute("UPDATE attempts SET state='FROZEN',execution=NULL,latest=NULL")
+            db.execute("DELETE FROM client_requests WHERE operation='cancel'")
             db.execute("UPDATE briefs SET closed=0")
             db.execute("UPDATE nodes SET state='ACTIVE'")
             db.execute("UPDATE tasks SET state='ACTIVE'")
