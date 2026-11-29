@@ -21,3 +21,21 @@ def scenarios_dir():
             pytest.fail(message)
         pytest.skip(message)
     return path
+
+
+@pytest.fixture(scope="session")
+def operations(contracts):
+    from policy_harness.contracts.operations import Operations
+    from policy_harness.contracts.registry import ContractRegistry
+
+    return Operations(ContractRegistry.load(contracts))
+
+
+@pytest.fixture
+def example(contracts):
+    import json
+
+    def load(name):
+        return json.loads((contracts / "examples" / f"{name}.json").read_bytes())
+
+    return load
