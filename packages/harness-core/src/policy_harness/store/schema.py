@@ -1,0 +1,27 @@
+DDL = """
+CREATE TABLE IF NOT EXISTS schema_version(version INTEGER PRIMARY KEY CHECK(version=1));
+INSERT OR IGNORE INTO schema_version VALUES(1);
+CREATE TABLE IF NOT EXISTS tasks(
+ id TEXT PRIMARY KEY, principal TEXT NOT NULL, intent BLOB NOT NULL, revision INTEGER NOT NULL,
+ state TEXT NOT NULL, graph BLOB, gap BLOB);
+CREATE TABLE IF NOT EXISTS client_requests(
+ principal TEXT, operation TEXT, key TEXT, digest TEXT NOT NULL, task TEXT REFERENCES tasks,
+ PRIMARY KEY(principal,operation,key));
+CREATE TABLE IF NOT EXISTS nodes(
+ task TEXT REFERENCES tasks, rev INTEGER, node TEXT, state TEXT NOT NULL,
+ PRIMARY KEY(task,rev,node));
+CREATE TABLE IF NOT EXISTS attempts(
+ inv TEXT PRIMARY KEY, key TEXT UNIQUE NOT NULL, task TEXT REFERENCES tasks, rev INTEGER,
+ node TEXT, number INTEGER, state TEXT NOT NULL, execution TEXT UNIQUE, invocation BLOB NOT NULL,
+ brief BLOB NOT NULL, latest BLOB, UNIQUE(task,rev,node,number));
+CREATE INDEX IF NOT EXISTS attempts_by_state ON attempts(state);
+CREATE TABLE IF NOT EXISTS execution_revisions(
+ execution TEXT, rev INTEGER, ledger BLOB NOT NULL, PRIMARY KEY(execution,rev));
+CREATE TABLE IF NOT EXISTS verifications(
+ id TEXT PRIMARY KEY, task TEXT REFERENCES tasks, rev INTEGER, subject TEXT, doc BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS task_events(
+ offset INTEGER PRIMARY KEY, task TEXT REFERENCES tasks, kind TEXT, data BLOB);
+CREATE INDEX IF NOT EXISTS events_by_task ON task_events(task,offset);
+CREATE TABLE IF NOT EXISTS briefs(inv TEXT PRIMARY KEY REFERENCES attempts, due INTEGER, closed INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS id_allocations(id TEXT PRIMARY KEY);
+"""

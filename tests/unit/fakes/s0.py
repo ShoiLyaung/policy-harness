@@ -1,0 +1,103 @@
+from copy import deepcopy
+
+from policy_harness.model import timestamp
+
+
+class FakeS0:
+    def __init__(self, body, clock):
+        self.body = body
+        self.clock = clock
+        self.epoch = 3
+        self.records = {}
+        self.tokens = {}
+        self.generation = 0
+        self.claims = {}
+        self.source = {"id": "s0.test", "boot_id": "controller.1"}
+
+    def evidence(self):
+        return {
+            "availability": "AVAILABLE",
+            "body_ref": {k: self.body[k] for k in ("body_id", "profile_revision")},
+            "source": self.source,
+            "captured_at": timestamp(self.clock),
+            "controller_epoch": 3,
+            "protection_epoch": self.epoch,
+            "boot_fenced": False,
+            "measured_state_ref": "state.current",
+            "resources": [
+                {
+                    "resource_id": r["resource_id"],
+                    "owner": "s0.local",
+                    "mode_class": "RETENTION"
+                    if r["resource_id"] in self.tokens
+                    else "HOLD",
+                    "stable": "TRUE",
+                    "active_claims": deepcopy(self.claims.get(r["resource_id"], [])),
+                    "dependent_execution_ids": [],
+                    "protection_ids": [],
+                }
+                for r in self.body["resources"]
+            ],
+        }
+
+    def reserve(self, inv, eid):
+        assert inv["safety"]["expected_protection_epoch"] == self.epoch
+        for b in inv["bindings"]:
+            rid = b["resource_id"]
+            assert not self.claims.get(rid)
+            if b["access"] in ("DEPEND", "TAKEOVER"):
+                assert self.tokens[rid] in inv["handoff_refs"]
+        self.generation += 1
+        for b in inv["bindings"]:
+            rid = b["resource_id"]
+            if b["access"] == "TAKEOVER":
+                del self.tokens[rid]
+            self.claims[rid] = [
+                {
+                    "execution_id": eid,
+                    "access": b["access"],
+                    "generation": self.generation,
+                }
+            ]
+
+    def settle(self, inv, eid, card):
+        left = {r["role"]: r for r in card["semantics"]["state_left"]}
+        history, dispositions = [], []
+        ref = "terminal." + eid
+        for b in inv["bindings"]:
+            rid, role = b["resource_id"], b["role"]
+            grants = [
+                {
+                    "access": claim["access"],
+                    "controller_epoch": 3,
+                    "generation": claim["generation"],
+                }
+                for claim in self.claims.pop(rid)
+            ]
+            maintained = left[role]["disposition"] == "KEEP_MAINTAINED"
+            shared = {
+                "resource_id": rid,
+                "disposition": "MAINTAINED" if maintained else "RELEASED",
+                "final_owner": "s0.local",
+            }
+            if maintained:
+                self.tokens.setdefault(rid, f"token.{rid}.{self.generation}")
+                shared["maintained_token"] = self.tokens[rid]
+            history.append(
+                {**shared, "grants": grants, "final_generation": self.generation + 1}
+            )
+            dispositions.append({**shared, "s0_record_ref": ref})
+        record = {
+            "body_id": inv["body_ref"]["body_id"],
+            "execution_id": eid,
+            "record_id": ref,
+            "source": self.source,
+            "captured_at": timestamp(self.clock),
+            "summary": "settled in simulation",
+            "activated": True,
+            "resources": history,
+            "stable": True,
+            "state_ref": "state." + eid,
+        }
+        self.records[ref] = deepcopy(record)
+        return record, dispositions

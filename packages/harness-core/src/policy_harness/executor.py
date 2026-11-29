@@ -1,0 +1,306 @@
+import json
+import sqlite3
+
+from .briefs import BriefScheduler
+from .canonical import jcs_bytes
+from .context import ContextSource
+from .contracts.operations import Correlation, Valid
+from .evidence import historical_join
+from .model import Blocked, Wire, stamp, timestamp
+from .plan import PlanGraph, PlanNode
+from .resolver import Resolver
+from .runtime import Clock, definitely_before
+from .s1.client import CoreExecutionClient
+from .store import Store
+from .verifier import Verifier
+
+
+class Executor:
+    def __init__(
+        self,
+        store: Store,
+        client: CoreExecutionClient,
+        resolver: Resolver,
+        briefs: BriefScheduler,
+        world: ContextSource,
+        clock: Clock,
+    ) -> None:
+        self.store, self.client, self.resolver = store, client, resolver
+        self.briefs, self.world, self.clock = briefs, world, clock
+        self.verifier = Verifier(clock)
+
+    def tokens(self, task: Wire) -> dict[str, str]:
+        tokens: dict[str, str] = {}
+        for row in self.store.db.execute(
+            """SELECT latest FROM attempts WHERE task=? AND state='CLOSED'
+                    ORDER BY rowid""",
+            (task["id"],),
+        ):
+            for d in json.loads(row[0])["result"]["resource_dispositions"]:
+                rid = d["resource_id"]
+                tokens.pop(rid, None)
+                if d["disposition"] == "MAINTAINED":
+                    tokens[rid] = d["maintained_token"]
+        return tokens
+
+    def prepare(self, task: Wire, node: PlanNode) -> None:
+        bound = self.resolver.resolve(
+            task, node, self.world.snapshot(task), self.tokens(task)
+        )
+        with self.store.transaction():
+            current = self.store.task(task["id"])
+            if (current["revision"], current["state"]) != (task["revision"], "ACTIVE"):
+                return
+            if not self.store.db.execute(
+                "UPDATE nodes SET state='ACTIVE' WHERE task=? AND rev=? AND node=? AND state='READY'",
+                (task["id"], task["revision"], node.id),
+            ).rowcount:
+                return
+            inv = bound.fields.copy()
+            issued = timestamp(self.clock)
+            number = self.store.db.execute(
+                "SELECT COUNT(*)+1 FROM attempts WHERE task=? AND rev=? AND node=?",
+                (task["id"], task["revision"], node.id),
+            ).fetchone()[0]
+            inv.update(
+                invocation_id=self.store.new("inv"),
+                idempotency_key=self.store.new("create"),
+                attempt=number,
+                issued_at=issued,
+                start_deadline={
+                    **issued,
+                    "t": issued["t"] + inv["timeout"]["start_within_ms"] * 1_000_000,
+                },
+            )
+            self.resolver.registry.contracts.validate(
+                "./schemas/invocation.schema.json", inv
+            )
+            seq = self.store.db.execute(
+                "SELECT COALESCE(MAX(offset),0)+1 FROM task_events"
+            ).fetchone()[0]
+            brief = self.briefs.bind(inv, bound.card, self.store.new("brief"), seq)
+            self.store.db.execute(
+                """INSERT INTO attempts(inv,key,task,rev,node,number,state,invocation,brief)
+                VALUES(?,?,?,?,?,?,'FROZEN',?,?)""",
+                (
+                    inv["invocation_id"],
+                    inv["idempotency_key"],
+                    task["id"],
+                    task["revision"],
+                    node.id,
+                    number,
+                    jcs_bytes(inv),
+                    jcs_bytes(brief),
+                ),
+            )
+            self.store.db.execute(
+                "INSERT INTO briefs(inv,due) VALUES(?,?)",
+                (inv["invocation_id"], issued["t"] + self.briefs.period_ns),
+            )
+            self.store.event(
+                task["id"],
+                "attempt_frozen",
+                {"invocation": inv, "brief_id": brief["brief_id"]},
+            )
+
+    def block(self, task: Wire, gap: Wire) -> None:
+        with self.store.transaction():
+            self.store.db.execute(
+                "UPDATE tasks SET state='BLOCKED',gap=? WHERE id=? AND revision=?",
+                (jcs_bytes(gap), task["id"], task["revision"]),
+            )
+            self.store.event(task["id"], "dispatch_denied", gap)
+
+    def send(self, row: sqlite3.Row) -> None:
+        task = self.store.task(row["task"])
+        inv = json.loads(row["invocation"])
+        self.briefs.sink.push(row["brief"])
+        with self.store.transaction():
+            self.store.event(task["id"], "brief_sent", {"invocation_id": row["inv"]})
+        task = self.store.task(row["task"])
+        if task["state"] != "ACTIVE" or task["revision"] != row["rev"]:
+            return
+        graph = PlanGraph.decode(task["graph"])
+        node = next(n for n in graph.nodes if n.id == row["node"])
+        refreshed = self.resolver.resolve(
+            task, node, self.world.snapshot(task), self.tokens(task)
+        )
+        if not definitely_before(
+            self.clock.now(), stamp(inv["start_deadline"]), self.clock
+        ) or any(inv[k] != v for k, v in refreshed.fields.items()):
+            raise Blocked(
+                "BLOCKED", "frozen binding, epoch, or deadline no longer current"
+            )
+        with self.store.transaction():
+            if not self.store.db.execute(
+                """UPDATE attempts SET state='CREATE_POSSIBLY_SENT' WHERE inv=? AND state='FROZEN'
+                AND EXISTS(SELECT 1 FROM tasks WHERE id=attempts.task AND revision=attempts.rev AND state='ACTIVE')""",
+                (row["inv"],),
+            ).rowcount:
+                return
+            self.store.event(task["id"], "create_send", {"invocation_id": row["inv"]})
+        reply = self.client.create(row["invocation"], key=row["key"])
+        with self.store.transaction():
+            if isinstance(reply, Valid):
+                self.store.apply_admission(row["inv"], reply)
+            else:
+                self.store.db.execute(
+                    "UPDATE attempts SET state='UNKNOWN' WHERE inv=?", (row["inv"],)
+                )
+                self.store.event(
+                    task["id"], "uncertain_create", {"invocation_id": row["inv"]}
+                )
+
+    def delivery(self, row: sqlite3.Row, operation: str | None = None) -> None:
+        with self.store.transaction():
+            state = self.store.db.execute(
+                "SELECT closed FROM briefs WHERE inv=?", (row["inv"],)
+            ).fetchone()
+            if state[0]:
+                return
+            seq = self.store.db.execute(
+                "SELECT COALESCE(MAX(offset),0)+1 FROM task_events"
+            ).fetchone()[0]
+            brief = json.loads(row["brief"])
+            now = timestamp(self.clock)
+            brief["producer"]["sequence"] = seq
+            if row["execution"]:
+                brief["phase"]["execution_id"] = row["execution"]
+            if operation is None:
+                brief.update(
+                    sent_at=now,
+                    valid_until={**now, "t": now["t"] + self.briefs.lease_ns},
+                )
+                self.store.db.execute(
+                    "UPDATE briefs SET due=? WHERE inv=?",
+                    (now["t"] + self.briefs.period_ns, row["inv"]),
+                )
+                msg = brief
+                schema = "monitoring-brief"
+            else:
+                msg = {
+                    k: brief[k]
+                    for k in (
+                        "protocol_version",
+                        "producer",
+                        "brief_id",
+                        "phase",
+                        "authority_generation",
+                        "expected_protection_epoch",
+                        "content_digest",
+                    )
+                }
+                msg.update(
+                    operation=operation,
+                    message_id=self.store.new("control"),
+                    issued_at=now,
+                    command_seq=brief["command_seq"] + 1,
+                    reason_code="harness/phase_closed",
+                )
+                self.store.db.execute(
+                    "UPDATE briefs SET closed=1 WHERE inv=?", (row["inv"],)
+                )
+                schema = "brief-control"
+            self.resolver.registry.contracts.validate(
+                "./schemas/" + schema + ".schema.json", msg
+            )
+            self.store.event(
+                row["task"],
+                "brief_delivery",
+                {"invocation_id": row["inv"], "sequence": seq, "operation": operation},
+            )
+        self.briefs.sink.push(jcs_bytes(msg))
+
+    def read(self, row: sqlite3.Row) -> None:
+        inv = json.loads(row["invocation"])
+        reply = self.client.execution(
+            row["execution"],
+            expected=Correlation(invocation_id=row["inv"], **inv["body_ref"]),
+        )
+        if not isinstance(reply, Valid):
+            return
+        with self.store.transaction():
+            self.store.apply_execution(row["inv"], reply)
+            self.store.event(row["task"], "execution_read", dict(reply.value))
+            if "result" in reply.value:
+                self.store.db.execute(
+                    "UPDATE attempts SET state='VERIFY' WHERE inv=?", (row["inv"],)
+                )
+
+        if "result" in reply.value:
+            self.delivery(row, "END")
+
+    def verify(self, row: sqlite3.Row) -> None:
+        task = self.store.task(row["task"])
+        if task["revision"] != row["rev"]:
+            return
+        graph = PlanGraph.decode(task["graph"])
+        node = next(n for n in graph.nodes if n.id == row["node"])
+        inv, execution = json.loads(row["invocation"]), json.loads(row["latest"])
+        card = self.resolver.registry.pinned(inv["capability_ref"]["schema_digest"])
+        result = execution["result"]
+        self.resolver.registry.contracts.compile(card["result_schema"]).validate(
+            result.get("outputs", {})
+        )
+        joined = historical_join(execution, self.world)
+        if not joined or any(
+            d["disposition"] == "QUARANTINED" for d in result["resource_dispositions"]
+        ):
+            raise Blocked("NEED_EVIDENCE", "terminal resources not reconciled")
+        subjects = [(node.predicate, {"kind": "EXECUTION", "id": row["execution"]})]
+        if node.id == graph.terminal:
+            subjects.append(
+                (graph.goal_predicate, {"kind": "TASK_REVISION", "id": task["id"]})
+            )
+        findings = [(p, s, self.world.observe(task, p)) for p, s in subjects]
+        with self.store.transaction():
+            current = self.store.task(task["id"])
+            if current["revision"] != row["rev"] or current["state"] != "ACTIVE":
+                return
+            for predicate, subject, obs in findings:
+                doc = self.verifier.evaluate(
+                    task,
+                    predicate,
+                    obs,
+                    execution,
+                    joined,
+                    subject,
+                    self.store.new("verify"),
+                )
+                previous = self.store.db.execute(
+                    """SELECT id FROM verifications WHERE task=? AND rev=? AND subject=? ORDER BY rowid DESC LIMIT 1""",
+                    (task["id"], row["rev"], subject["id"]),
+                ).fetchone()
+                if previous:
+                    doc["supersedes"] = previous[0]
+                self.resolver.registry.contracts.validate(
+                    "./schemas/verification.schema.json", doc
+                )
+                self.store.db.execute(
+                    "INSERT INTO verifications VALUES(?,?,?,?,?)",
+                    (
+                        doc["verification_id"],
+                        task["id"],
+                        row["rev"],
+                        subject["id"],
+                        jcs_bytes(doc),
+                    ),
+                )
+                self.store.event(task["id"], "verification", doc)
+                if doc["verdict"] != "SUCCESS":
+                    self.store.db.execute(
+                        "UPDATE tasks SET state=? WHERE id=?",
+                        (doc["verdict"], task["id"]),
+                    )
+                    return
+            self.store.db.execute(
+                "UPDATE attempts SET state='CLOSED' WHERE inv=?", (row["inv"],)
+            )
+            self.store.db.execute(
+                "UPDATE nodes SET state='DONE' WHERE task=? AND rev=? AND node=?",
+                (task["id"], row["rev"], node.id),
+            )
+            if node.id == graph.terminal:
+                self.store.db.execute(
+                    "UPDATE tasks SET state='SUCCESS' WHERE id=?", (task["id"],)
+                )
