@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "harness-core"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["jsonschema>=4.18", "referencing", "PyYAML", "rfc8785", "cryptography"]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff", "mypy", "types-PyYAML"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+policy_harness = ["py.typed"]
+
+[tool.mypy]
+strict = true
