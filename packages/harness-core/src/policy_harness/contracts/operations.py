@@ -1,4 +1,4 @@
-"""Compile the core-execution binding and prepare validated requests."""
+"""Compile the core-execution binding and decode evidence at the transport boundary."""
 
 from __future__ import annotations
 
@@ -8,9 +8,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import Any, Generic, Literal, TypeVar, cast, get_args
 
 from ..canonical import jcs_bytes, plain_json
+from ..s1.port import RawReply
 from .errors import ContractConfigError, LocalContractError
 from .registry import ContractRegistry, Validator
 
@@ -22,6 +23,83 @@ Operation = Literal[
     "getExecution",
     "cancelExecution",
 ]
+Failure = Literal["io", "non_2xx", "media", "json", "schema", "correlation"]
+T_co = TypeVar("T_co", covariant=True)
+_TOKEN = object()
+
+
+@dataclass(frozen=True)
+class Advice:
+    suppress_resend: bool = False
+    alert: bool = False
+
+
+def _valid_advice(value: object) -> bool:
+    return (
+        type(value) is Advice
+        and type(value.suppress_resend) is bool
+        and type(value.alert) is bool
+    )
+
+
+class ErrorPolicy:
+    def __init__(
+        self, rules: Mapping[tuple[Operation, int | None], Advice] | None = None
+    ) -> None:
+        if rules is not None and not isinstance(rules, Mapping):
+            raise TypeError("policy rules must be a mapping")
+        self._rules = dict(rules or {})
+        for key, advice in self._rules.items():
+            if not (
+                isinstance(key, tuple)
+                and len(key) == 2
+                and key[0] in get_args(Operation)
+                and (
+                    key[1] is None
+                    or (isinstance(key[1], int) and not isinstance(key[1], bool))
+                )
+                and _valid_advice(advice)
+            ):
+                raise TypeError("expected (operation, status) mapped to boolean Advice")
+
+    def classify(self, op: Operation, status: int | None) -> Advice:
+        return self._rules.get((op, status), Advice())
+
+
+def safe_advice(policy: ErrorPolicy, op: Operation, status: int | None) -> Advice:
+    try:
+        advice = policy.classify(op, status)
+        if _valid_advice(advice):
+            return Advice(advice.suppress_resend, advice.alert)
+    except Exception:  # noqa: BLE001 -- classifier failures cannot replace the transport outcome.
+        return Advice(suppress_resend=False, alert=True)
+    return Advice(suppress_resend=False, alert=True)
+
+
+@dataclass(frozen=True)
+class UncertainTransport:
+    op: Operation
+    status: int | None
+    reason: Failure
+    problem: Mapping[str, object] | None
+    advice: Advice
+
+
+@dataclass(frozen=True, init=False)
+class Valid(Generic[T_co]):
+    raw: bytes
+    op: Operation
+
+    def __init__(self, token: object, raw: bytes, op: Operation) -> None:
+        if token is not _TOKEN:
+            raise TypeError("validated replies must come from the operation decoder")
+        object.__setattr__(self, "raw", raw)
+        object.__setattr__(self, "op", op)
+
+    @property
+    def value(self) -> T_co:
+        """Return a fresh parse per access. Bind once to reuse the decoded value."""
+        return cast(T_co, json.loads(self.raw))
 
 
 @dataclass(frozen=True)
@@ -90,6 +168,40 @@ def _parse(raw: bytes) -> Any:
         parse_constant=_finite,
         parse_float=_finite,
         object_pairs_hook=_json_object,
+    )
+
+
+def _matches(op: Operation, req: PreparedRequest, value: Any) -> bool:
+    if op in ("getHealth", "listCapabilities"):
+        return True
+    expected = req.expected
+    if (
+        expected.invocation_id is not None
+        and value["invocation_id"] != expected.invocation_id
+    ):
+        return False
+    if (
+        "execution_id" in value
+        and expected.execution_id is not None
+        and value["execution_id"] != expected.execution_id
+    ):
+        return False
+    body = value.get("body_ref")
+    evidence_body = value.get("core_evidence", {}).get("body_ref")
+    for ref in (body, evidence_body):
+        if ref is not None and (
+            (expected.body_id is not None and ref["body_id"] != expected.body_id)
+            or (
+                expected.profile_revision is not None
+                and ref["profile_revision"] != expected.profile_revision
+            )
+        ):
+            return False
+    if body is not None and evidence_body is not None and body != evidence_body:
+        return False
+    result = value.get("result")
+    return result is None or (
+        result["execution_id"] == value["execution_id"] and result["body_ref"] == body
     )
 
 
@@ -257,4 +369,64 @@ class Operations:
             MappingProxyType(normalized),
             payload,
             binding,
+        )
+
+    def decode(
+        self, request: PreparedRequest, raw: RawReply, policy: ErrorPolicy
+    ) -> Valid[Any] | UncertainTransport:
+        op = request.op
+        spec = self.specs[op]
+        status = getattr(raw, "status", None)
+        if (
+            not isinstance(status, int)
+            or isinstance(status, bool)
+            or not 100 <= status <= 599
+        ):
+            return UncertainTransport(
+                op, None, "io", None, safe_advice(policy, op, None)
+            )
+        buffer = getattr(raw, "body", None)
+        try:
+            if not isinstance(buffer, (bytes, bytearray, memoryview)):
+                raise TypeError("expected a byte buffer")
+            body = bytes(buffer)
+        except (TypeError, ValueError, BufferError):
+            return UncertainTransport(
+                op, status, "json", None, safe_advice(policy, op, status)
+            )
+        content_type = getattr(raw, "media_type", None)
+        media = (
+            content_type.partition(";")[0].strip().lower()
+            if isinstance(content_type, str)
+            else None
+        )
+        if not 200 <= status < 300:
+            problem = None
+            if media == "application/problem+json":
+                try:
+                    diagnostic = _parse(body)
+                    spec.problem.validate(diagnostic)
+                    problem = diagnostic
+                except (ValueError, RecursionError):
+                    pass
+            return UncertainTransport(
+                op, status, "non_2xx", problem, safe_advice(policy, op, status)
+            )
+        reason: Failure
+        if media != "application/json":
+            reason = "media"
+        else:
+            try:
+                value = _parse(body)
+                spec.response.validate(value)
+            except LocalContractError:
+                reason = "schema"
+            except (ValueError, RecursionError):
+                reason = "json"
+            else:
+                if _matches(op, request, value):
+                    return Valid(_TOKEN, body, op)
+                reason = "correlation"
+        return UncertainTransport(
+            op, status, reason, None, safe_advice(policy, op, status)
         )

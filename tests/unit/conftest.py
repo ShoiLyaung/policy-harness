@@ -39,3 +39,21 @@ def example(contracts):
         return json.loads((contracts / "examples" / f"{name}.json").read_bytes())
 
     return load
+
+
+@pytest.fixture
+def port():
+    from unittest.mock import Mock
+
+    from policy_harness.s1.port import S1Transport
+
+    return Mock(spec=S1Transport)
+
+
+@pytest.fixture
+def guarded_client():
+    from functools import partial
+
+    from policy_harness.s1.client import CoreExecutionClient
+
+    return partial(CoreExecutionClient, freeze_mutation=lambda request: request)

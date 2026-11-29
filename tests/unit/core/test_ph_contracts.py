@@ -3,7 +3,9 @@ from pathlib import Path
 
 import pytest
 from policy_harness.contracts.errors import ContractConfigError
+from policy_harness.contracts.operations import Valid
 from policy_harness.contracts.registry import ContractRegistry
+from policy_harness.s1.port import RawReply
 
 
 def test_bundle_and_examples(contracts):
@@ -26,6 +28,48 @@ def test_registry_precedence(contracts, monkeypatch, tmp_path):
     with pytest.raises(ContractConfigError):
         ContractRegistry.load()
     assert ContractRegistry.load(contracts).root == contracts
+
+
+def test_applicable_operation_examples(guarded_client, contracts, operations, port):
+    client = guarded_client(operations, port)
+    for path in sorted((contracts / "examples").glob("execution.*.json")):
+        record = json.loads(path.read_bytes())
+        port.exchange.return_value = RawReply(
+            200, "application/json", path.read_bytes()
+        )
+        assert isinstance(client.execution(record["execution_id"]), Valid)
+        if record["cancel"]["state"] != "NONE":
+            body = {
+                "protocol_version": "1.0.0",
+                "execution_id": record["execution_id"],
+                "idempotency_key": "k",
+            }
+            assert isinstance(
+                client.cancel(record["execution_id"], body, key="k"), Valid
+            )
+    cards = [
+        json.loads(p.read_bytes())
+        for p in sorted((contracts / "examples").glob("capability.*.json"))
+    ]
+    port.exchange.return_value = RawReply(
+        200, "application/json", json.dumps(cards).encode()
+    )
+    assert client.capabilities().value == cards
+    for path in sorted((contracts / "examples").glob("invocation.*.json")):
+        record = json.loads(path.read_bytes())
+        port.exchange.return_value = RawReply(
+            202,
+            "application/json",
+            json.dumps(
+                {
+                    "protocol_version": "1.0.0",
+                    "status": "PENDING",
+                    "invocation_id": record["invocation_id"],
+                }
+            ).encode(),
+        )
+        assert isinstance(client.create(path.read_bytes()), Valid)
+        assert port.exchange.call_args.args[0].body == path.read_bytes()
 
 
 def test_simulation_cards(contracts):
@@ -58,6 +102,32 @@ def test_simulation_cards(contracts):
         if path.stem == "move_unloaded":
             assert all(r["kind"] != "END_EFFECTOR" for r in roles)
             assert all(n["slot"] != "contact_force_envelope" for n in needs)
+
+
+def test_typed_ledger_views(contracts):
+    from typing import get_args, get_type_hints
+
+    from policy_harness.s1.client import AdmissionRecord, Execution, InvocationLookup
+
+    schemas = contracts / "schemas"
+    execution = json.loads((schemas / "execution.schema.json").read_bytes())
+    defs = json.loads((schemas / "invocation.schema.json").read_bytes())["$defs"]
+    ledger = defs["LedgerRecord"]
+    for view, layers, field in (
+        (Execution, [execution], "state"),
+        (AdmissionRecord, [ledger, defs["AdmissionRecord"]], "status"),
+        (InvocationLookup, [ledger, defs["InvocationLookup"]], "status"),
+    ):
+        required = set()
+        properties = {}
+        for layer in layers:
+            required.update(layer.get("required", []))
+            properties.update(layer["properties"])
+        assert view.__required_keys__ == required
+        assert view.__optional_keys__ == properties.keys() - required
+        assert set(get_args(get_type_hints(view)[field])) == set(
+            properties[field]["enum"]
+        )
 
 
 def test_path_metadata_and_malformed_operation(contracts):
