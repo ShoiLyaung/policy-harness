@@ -46,6 +46,17 @@ class Executor:
         return self.resolver.resolve(node, ctx, intent)
 
     def fenced(self, task: sqlite3.Row, bound: BoundCall) -> bool:
+        scope = {r["resource_id"] for r in bound.invocation["bindings"]}
+        pending = self.store.rows(
+            "SELECT o.payload FROM attempts a JOIN outbox o USING(inv) JOIN tasks t USING(task) "
+            "WHERE t.body=? AND (a.state IN ('RECONCILING','CREATE_POSSIBLY_SENT') OR a.view='QUARANTINED')",
+            (task["body"],),
+        )
+        if any(
+            scope.intersection(b["resource_id"] for b in json.loads(row[0])["bindings"])
+            for row in pending
+        ):
+            return True
         for b in bound.invocation["bindings"]:
             if self.store.one(
                 "SELECT 1 FROM resource_fences WHERE body=? AND rid IN (?, '*')",

@@ -66,3 +66,40 @@ def test_a01_normal(rig, scenarios_dir):
         )
     assert verified[-1]["subject_ref"] == {"kind": "TASK_REVISION", "id": task}
     assert rig.world.location["cup.red"] == "shelf" and rig.world.held is None
+
+
+def test_scn_f01_lost(rig, scenarios_dir):
+    from policy_harness.s1.port import RawReply
+
+    from .scenario.projection import project
+    from .scenario.vectors import check
+
+    case = load_case(scenarios_dir, "A01")
+    rig.planner = FixedPlanner({1: graph(case, rig.cards, "cup.red")})
+    rig.intent["predicate"] = "sim/supported@1"
+    task = rig.start()
+    rig.until(
+        lambda: rig.store.one(
+            "SELECT 1 FROM attempts WHERE node='acquire' AND state='FROZEN'"
+        )
+    )
+    rig.s1.faults["createExecution"].append(
+        ("after", RawReply(503, "application/json", b"{}"))
+    )
+    rig.executor.send()
+    assert (
+        rig.store.one("SELECT view FROM attempts WHERE node='acquire'")[0] == "UNKNOWN"
+    )
+    rig.until(lambda: rig.api.query_task("operator", task)["state"] == "SUCCESS")
+    a = rig.store.one("SELECT inv FROM attempts WHERE node='acquire'")
+    records = [
+        r for r in trace(rig.store, task) if r["data"].get("invocation_id") == a["inv"]
+    ]
+    check(
+        case,
+        "F01",
+        project(
+            records, {"lookup_read": "lookup_read", "execution_read": "execution_read"}
+        ),
+    )
+    assert rig.s0.activations.count(a["inv"]) == 1

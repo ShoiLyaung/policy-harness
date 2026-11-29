@@ -11,6 +11,7 @@ from .evidence import S0AuthorityReader, historical_join
 from .executor import Executor
 from .model import Document
 from .plan import PlanGraph, Planner, PlanNode, Snapshot
+from .reconcile import Reconciler
 from .verifier import Verifier
 
 
@@ -26,6 +27,7 @@ class Driver:
         self.store, self.clock = executor.store, executor.clock
         self.verifier = Verifier(self.clock)
         self.poll_ns = poll_ns
+        self.reconciler = Reconciler(executor, poll_ns)
         self.tickets: dict[tuple[str, int], Future[PlanGraph]] = {}
 
     def plan(self) -> bool:
@@ -110,6 +112,7 @@ class Driver:
                 tx.db.execute(
                     "UPDATE attempts SET view='UNKNOWN' WHERE inv=?", (a["inv"],)
                 )
+        self.executor.cut("after_execution_ingest")
         return True
 
     def verify(self) -> bool:
@@ -182,7 +185,7 @@ class Driver:
     def _verification(
         self,
         a: sqlite3.Row,
-        execution: Document,
+        execution: Document | None,
         joined: bool,
         current: bool,
         predicate: str,
@@ -228,9 +231,31 @@ class Driver:
             tx.event(a["task"], "verification", v)
         return str(v["verdict"])
 
+    def rejected(self) -> bool:
+        a = self.store.one(
+            "SELECT a.*,n.definition FROM attempts a JOIN nodes n USING(task,rev,node) WHERE a.state='REJECTED' LIMIT 1"
+        )
+        if a is None:
+            return False
+        node = PlanNode(**json.loads(a["definition"]))
+        self._verification(
+            a, None, False, False, node.effect, "INVOCATION", a["inv"], node.params
+        )
+        with self.store.transaction() as tx:
+            tx.db.execute("UPDATE attempts SET state='CLOSED' WHERE inv=?", (a["inv"],))
+            tx.db.execute(
+                "UPDATE nodes SET state='FAILED' WHERE task=? AND rev=? AND node=?",
+                (a["task"], a["rev"], a["node"]),
+            )
+        self.executor.briefs.deliver(a, "END")
+        return True
+
     def step(self) -> bool:
         return (
-            self.poll()
+            self.reconciler.step()
+            or self.reconciler.cancel()
+            or self.rejected()
+            or self.poll()
             or self.executor.briefs.tick()
             or self.executor.send()
             or self.plan()

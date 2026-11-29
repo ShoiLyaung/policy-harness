@@ -11,7 +11,7 @@ from ..canonical import jcs_bytes
 from ..contracts.operations import Valid
 from ..model import Document
 from ..runtime import IdSource
-from ..s1.client import AdmissionRecord, Execution
+from ..s1.client import AdmissionRecord, Execution, InvocationLookup
 from .schema import DDL
 
 
@@ -47,6 +47,39 @@ class Tx:
             raise ValueError("admission binding mismatch")
         self._admission(attempt, value["status"], value.get("execution_id"))
         self.event(attempt["task"], "admission", dict(value))
+
+    def apply_lookup(
+        self, a: sqlite3.Row, reply: Valid[InvocationLookup], proven_absence: bool
+    ) -> None:
+        value = reply.value
+        if reply.op != "lookupInvocation" or value["invocation_id"] != a["inv"]:
+            raise ValueError("lookup binding mismatch")
+        self.event(a["task"], "lookup_read", dict(value))
+        self.db.execute(
+            "INSERT OR REPLACE INTO body_snapshots VALUES(?,?)",
+            (a["inv"], jcs_bytes(value["core_evidence"])),
+        )
+        if value["status"] != "ABSENT":
+            self._admission(a, value["status"], value.get("execution_id"))
+            if value["status"] == "ADMITTED":
+                self.db.execute(
+                    "UPDATE attempts SET poll_at=0 WHERE inv=?", (a["inv"],)
+                )
+        elif proven_absence and a["admission"] is None:
+            self.db.execute(
+                "UPDATE attempts SET state='ABSENT',view='CURRENT' WHERE inv=?",
+                (a["inv"],),
+            )
+            self.db.execute(
+                "UPDATE nodes SET state='REOBSERVE' WHERE task=? AND rev=? AND node=?",
+                (a["task"], a["rev"], a["node"]),
+            )
+            self.event(a["task"], "absence_proven", {"invocation_id": a["inv"]})
+        else:
+            self.db.execute(
+                "UPDATE attempts SET state='RECONCILING',view='UNKNOWN' WHERE inv=?",
+                (a["inv"],),
+            )
 
     def _admission(self, a: sqlite3.Row, status: str, eid: str | None) -> None:
         if a["eid"] and eid != a["eid"]:

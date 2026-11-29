@@ -1,4 +1,5 @@
 import json
+from collections import defaultdict, deque
 from copy import deepcopy
 
 from policy_harness.canonical import jcs_bytes
@@ -11,10 +12,22 @@ class FakeS1:
         self.s0, self.world, self.cards, self.clock = s0, world, cards, clock
         self.ledger, self.executions, self.inputs = {}, {}, {}
         self.calls = []
+        self.create_keys, self.cancel_keys = {}, {}
+        self.faults = defaultdict(deque)
+        self.pending = False
+        self.covered_from = 0
+        self.cancel_finish = True
         self.auto_finish = True
 
     def exchange(self, req):
         self.calls.append(req)
+        fault = self.faults[req.op].popleft() if self.faults[req.op] else None
+        if fault and fault[0] == "before":
+            return fault[1]
+        result = self._handle(req)
+        return fault[1] if fault else result
+
+    def _handle(self, req):
         op = req.op
         if op == "getHealth":
             value = {
@@ -26,7 +39,69 @@ class FakeS1:
         elif op == "listCapabilities":
             value = list(self.cards.values())
         elif op == "createExecution":
-            value = self.create(json.loads(req.body))
+            inv = json.loads(req.body)
+            key = inv["idempotency_key"]
+            if (
+                key in self.create_keys
+                and self.create_keys[key] != inv
+                or inv["invocation_id"] in self.inputs
+                and self.inputs[inv["invocation_id"]] != inv
+            ):
+                return RawReply(
+                    409,
+                    "application/problem+json",
+                    b'{"reason_code":"transport/conflict"}',
+                )
+            self.create_keys[key] = inv
+            value = self.create(inv)
+        elif op == "lookupInvocation":
+            iid = req.path["invocation_id"]
+            value = {
+                **self.ledger.get(
+                    iid,
+                    {
+                        "protocol_version": "1.0.0",
+                        "invocation_id": iid,
+                        "status": "ABSENT",
+                    },
+                ),
+                "checked_at": stamp(self.clock.now()),
+                "ledger_covered_from": {
+                    "t": self.covered_from,
+                    "clock_domain": self.clock.now().clock_domain,
+                },
+                "core_evidence": self.s0.snapshot(),
+            }
+        elif op == "cancelExecution":
+            eid = req.path["id"]
+            body = json.loads(req.body)
+            key = body["idempotency_key"]
+            if key in self.cancel_keys and self.cancel_keys[key] != body:
+                return RawReply(
+                    409,
+                    "application/problem+json",
+                    b'{"reason_code":"transport/conflict"}',
+                )
+            self.cancel_keys[key] = body
+            r = self.executions[eid]
+            if r["cancel"]["state"] == "NONE":
+                now = stamp(self.clock.now())
+                r["revision"] += 1
+                if "result" in r:
+                    r["cancel"] = {"state": "TOO_LATE", "requested_at": now}
+                else:
+                    r.update(
+                        state="STOPPING",
+                        cancel={
+                            "state": "ACCEPTED",
+                            "requested_at": now,
+                            "accepted_at": now,
+                        },
+                    )
+            value = {
+                **{k: v for k, v in r.items() if not k.startswith("_")},
+                "core_evidence": self.s0.snapshot(),
+            }
         elif op == "getExecution":
             eid = req.path["id"]
             record = self.executions[eid]
@@ -36,6 +111,11 @@ class FakeS1:
                 and record.pop("_sampled", False)
             ):
                 self.finish(eid)
+            if record["state"] == "STOPPING" and self.cancel_finish:
+                self.finish(eid, "CANCELED")
+                record["cancel"].update(
+                    state="COMPLETED", completed_at=stamp(self.clock.now())
+                )
             record["_sampled"] = True
             value = {
                 **{k: v for k, v in record.items() if not k.startswith("_")},
@@ -53,7 +133,11 @@ class FakeS1:
         value = {"protocol_version": "1.0.0", "invocation_id": iid, "status": "PENDING"}
         self.ledger[iid] = value
         self.inputs[iid] = deepcopy(inv)
-        if not self.s0.activate(inv, eid):
+        if self.pending:
+            return value
+        if self.clock.now().t >= inv["start_deadline"]["t"] or not self.s0.activate(
+            inv, eid
+        ):
             value.update(status="REJECTED", reason_code="admission/resource")
             return value
         value.update(status="ADMITTED", execution_id=eid)
