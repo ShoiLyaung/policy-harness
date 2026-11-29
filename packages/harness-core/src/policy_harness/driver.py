@@ -24,14 +24,27 @@ class Driver:
 
     def step(self) -> bool:
         db = self.store.db
+        pending = db.execute(
+            "SELECT message_id,payload FROM control_outbox WHERE delivered=0 ORDER BY rowid LIMIT 1"
+        ).fetchone()
+        if pending:
+            self.executor.push_control(pending["message_id"], pending["payload"])
+            return True
         control = db.execute(
             "SELECT a.*,c.operation FROM brief_controls c JOIN attempts a ON a.inv=c.inv ORDER BY c.rowid LIMIT 1"
         ).fetchone()
         if control:
             self.executor.delivery(control, control["operation"])
-            db.execute("DELETE FROM brief_controls WHERE inv=?", (control["inv"],))
             return True
         if self.executor.reconciler.cancel_step():
+            return True
+        settling = db.execute(
+            """SELECT a.* FROM attempts a LEFT JOIN read_schedule s ON s.inv=a.inv
+            WHERE a.state IN ('CANCEL_SETTLING','CANCEL_FENCED') AND COALESCE(s.due,0)<=? ORDER BY a.rowid LIMIT 1""",
+            (self.executor.clock.now().t,),
+        ).fetchone()
+        if settling:
+            self.executor.finish_cancel(settling)
             return True
         unknown = db.execute(
             """SELECT a.* FROM attempts a LEFT JOIN read_schedule s ON s.inv=a.inv

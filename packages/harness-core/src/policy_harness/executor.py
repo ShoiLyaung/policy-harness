@@ -2,17 +2,19 @@ import json
 import sqlite3
 from collections.abc import Callable
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
 from .briefs import BriefScheduler
 from .canonical import jcs_bytes, sha256_digest
 from .context import ContextSource
 from .contracts.operations import Correlation, Valid
-from .evidence import historical_join
+from .evidence import clearance_for, historical_join
 from .model import Blocked, Truth, Wire, stamp, timestamp
 from .plan import PlanGraph, PlanNode
 from .reconcile import Reconciler
 from .resolver import Resolver
 from .runtime import Clock, definitely_before, is_fresh
-from .s1.client import CoreExecutionClient
+from .s1.client import CoreExecutionClient, Execution
 from .store import Store
 from .verifier import Verifier
 
@@ -29,6 +31,8 @@ class Executor:
     ) -> None:
         self.store, self.client, self.resolver = store, client, resolver
         self.briefs, self.world, self.clock = briefs, world, clock
+        self.authority: dict[str, Ed25519PublicKey] = {}
+        self.client.freeze_mutation = store.freeze_mutation
         self.verifier = Verifier(clock)
         self.reconciler = Reconciler(store, client, clock)
         self.crash: Callable[[str], None] = lambda point: None
@@ -137,10 +141,7 @@ class Executor:
             self.resolver.registry.contracts.validate(
                 "./schemas/invocation.schema.json", inv
             )
-            seq = self.store.db.execute(
-                "SELECT COALESCE(MAX(offset),0)+1 FROM task_events"
-            ).fetchone()[0]
-            brief = self.briefs.bind(inv, bound.card, self.store.new("brief"), seq)
+            brief = self.briefs.bind(inv, bound.card, self.store.new("brief"), 0)
             self.store.db.execute(
                 """INSERT INTO attempts(inv,key,task,rev,node,number,state,invocation,brief)
                 VALUES(?,?,?,?,?,?,'FROZEN',?,?)""",
@@ -193,7 +194,9 @@ class Executor:
         task = self.store.task(row["task"])
         inv = json.loads(row["invocation"])
         self.check_fences(inv)
-        self.briefs.sink.push(row["brief"])
+        lease = self.delivery(row)
+        if lease is None:
+            return
         self.crash("after_brief")
         with self.store.transaction():
             self.store.event(task["id"], "brief_sent", {"invocation_id": row["inv"]})
@@ -236,7 +239,7 @@ class Executor:
         writes = {"TAKEOVER", "DRIVE"}
         for other in self.store.db.execute(
             """SELECT invocation FROM attempts WHERE inv!=? AND state IN
-                   ('CREATE_POSSIBLY_SENT','UNKNOWN','PENDING','ADMITTED','VERIFY','RECOVER')""",
+                   ('CREATE_POSSIBLY_SENT','UNKNOWN','PENDING','ADMITTED','VERIFY','RECOVER','CANCEL_SETTLING')""",
             (row["inv"],),
         ):
             previous = json.loads(other[0])
@@ -292,6 +295,16 @@ class Executor:
                 raise Blocked(
                     "NEED_EVIDENCE", "no qualified concurrent resource combination"
                 )
+        if not definitely_before(self.clock.now(), stamp(lease), self.clock):
+            lease = self.delivery(row)
+            if lease is None or not definitely_before(
+                self.clock.now(), stamp(lease), self.clock
+            ):
+                raise Blocked("NEED_EVIDENCE", "brief lease elapsed during handoff")
+        if not definitely_before(
+            self.clock.now(), stamp(inv["start_deadline"]), self.clock
+        ):
+            raise Blocked("BLOCKED", "start deadline elapsed during handoff")
         with self.store.transaction():
             if self.store.db.execute(
                 "SELECT 1 FROM baseline_holds WHERE body=?",
@@ -319,17 +332,32 @@ class Executor:
                     task["id"], "uncertain_create", {"invocation_id": row["inv"]}
                 )
 
-    def delivery(self, row: sqlite3.Row, operation: str | None = None) -> None:
+    def delivery(self, row: sqlite3.Row, operation: str | None = None) -> Wire | None:
         with self.store.transaction():
             state = self.store.db.execute(
                 "SELECT closed FROM briefs WHERE inv=?", (row["inv"],)
             ).fetchone()
+            if operation:
+                self.store.db.execute(
+                    "DELETE FROM brief_controls WHERE inv=? AND operation=?",
+                    (row["inv"], operation),
+                )
             if state[0]:
-                return
-            seq = self.store.db.execute(
-                "SELECT COALESCE(MAX(offset),0)+1 FROM task_events"
-            ).fetchone()[0]
+                if operation:
+                    self.store.event(
+                        row["task"],
+                        "control_superseded",
+                        {
+                            "invocation_id": row["inv"],
+                            "operation": operation,
+                            "reason": "phase_already_closed",
+                        },
+                    )
+                return None
             brief = json.loads(row["brief"])
+            seq = self.store.next_sequence(
+                brief["producer"]["id"], brief["producer"]["boot_id"]
+            )
             now = timestamp(self.clock)
             brief["producer"]["sequence"] = seq
             if row["execution"]:
@@ -377,7 +405,135 @@ class Executor:
                 "brief_delivery",
                 {"invocation_id": row["inv"], "sequence": seq, "operation": operation},
             )
-        self.briefs.sink.push(jcs_bytes(msg))
+            payload = jcs_bytes(msg)
+            if operation:
+                self.store.db.execute(
+                    "INSERT INTO control_outbox(inv,message_id,operation,payload) VALUES(?,?,?,?)",
+                    (row["inv"], msg["message_id"], operation, payload),
+                )
+        if operation:
+            self.crash("control_persisted")
+            self.push_control(msg["message_id"], payload)
+            return None
+        self.briefs.sink.push(payload)
+        return dict(msg["valid_until"])
+
+    def push_control(self, identity: str, payload: bytes) -> None:
+        self.briefs.sink.push(payload)
+        self.crash("control_pushed")
+        with self.store.transaction():
+            self.store.db.execute(
+                "UPDATE control_outbox SET delivered=1 WHERE message_id=?", (identity,)
+            )
+
+    def settle_terminal(self, row: sqlite3.Row, reply: Valid[Execution]) -> bool | None:
+        task = row["task"]
+        inv = json.loads(row["invocation"])
+        ready = True
+        doc: Wire = dict(reply.value)
+        if "result" not in doc or not historical_join(doc, self.world):
+            return None
+        view = doc["core_evidence"]
+        if (
+            view.get("availability") != "AVAILABLE"
+            or view["boot_fenced"]
+            or not is_fresh(stamp(view["captured_at"]), 250_000_000, self.clock)
+        ):
+            return None
+        resources = {r["resource_id"]: r for r in view["resources"]}
+        if len(resources) != len(view["resources"]):
+            return None
+        summary = doc["result"]["evidence"]["controller_summary"]
+        fault = summary["record_id"]
+        if not summary["stable"] and (doc["state"], doc["cancel"]["state"]) != (
+            "FAILED",
+            "ACCEPTED",
+        ):
+            return None
+        with self.store.transaction():
+            self.store.apply_execution(row["inv"], reply)
+            for disp in doc["result"]["resource_dispositions"]:
+                rid = disp["resource_id"]
+                live = resources.get(rid)
+                body = inv["body_ref"]["body_id"]
+                measured_clear = bool(
+                    live
+                    and live["stable"] == "TRUE"
+                    and not (
+                        live["active_claims"]
+                        or live["protection_ids"]
+                        or live["dependent_execution_ids"]
+                    )
+                )
+                if disp["disposition"] != "QUARANTINED":
+                    if measured_clear:
+                        self.store.db.execute(
+                            "DELETE FROM resource_fences WHERE body=? AND resource=? AND cause=?",
+                            (body, rid, fault),
+                        )
+                    else:
+                        ready = False
+                        self.store.db.execute(
+                            "INSERT OR IGNORE INTO resource_fences VALUES(?,?,?,?)",
+                            (body, rid, fault, row["inv"]),
+                        )
+                    continue
+                cleared = clearance_for(doc, rid, self.authority, self.clock)
+                if cleared:
+                    self.store.db.execute(
+                        "DELETE FROM resource_fences WHERE body=? AND resource=? AND cause=?",
+                        (body, rid, fault),
+                    )
+                    self.store.event(
+                        task,
+                        "resource_cleared",
+                        {
+                            "resource_id": rid,
+                            "record_ref": cleared,
+                            "fault_record_ref": fault,
+                        },
+                    )
+                else:
+                    ready = False
+                    self.store.db.execute(
+                        "INSERT OR IGNORE INTO resource_fences VALUES(?,?,?,?)",
+                        (body, rid, fault, row["inv"]),
+                    )
+                    self.store.event(
+                        task,
+                        "resource_quarantined",
+                        {"resource_id": rid, "fault_record_ref": fault},
+                    )
+        return ready
+
+    def finish_cancel(self, row: sqlite3.Row) -> None:
+        inv = json.loads(row["invocation"])
+        reply = self.client.execution(
+            row["execution"],
+            expected=Correlation(invocation_id=row["inv"], **inv["body_ref"]),
+        )
+        ready = self.settle_terminal(row, reply) if isinstance(reply, Valid) else None
+        with self.store.transaction():
+            if ready:
+                self.store.db.execute(
+                    "UPDATE attempts SET state='RECONCILED' WHERE inv=?", (row["inv"],)
+                )
+                self.store.event(
+                    row["task"], "cancel_settled", {"invocation_id": row["inv"]}
+                )
+                self.store.db.execute(
+                    """UPDATE tasks SET state='CANCEL_SETTLED' WHERE id=? AND state='CANCEL_REGISTERED'
+                    AND NOT EXISTS(SELECT 1 FROM attempts WHERE task=? AND state NOT IN
+                     ('WITHDRAWN','RECONCILED','CLOSED','REJECTED','ABSENCE_PROVEN'))""",
+                    (row["task"], row["task"]),
+                )
+            else:
+                if ready is False:
+                    self.store.db.execute(
+                        "UPDATE attempts SET state='CANCEL_FENCED' WHERE inv=?",
+                        (row["inv"],),
+                    )
+                self.reconciler.defer(row["inv"])
 
     def read(self, row: sqlite3.Row) -> None:
         inv = json.loads(row["invocation"])
@@ -405,6 +561,14 @@ class Executor:
             if (
                 view.get("availability") != "AVAILABLE"
                 or view["boot_fenced"]
+                or not is_fresh(
+                    stamp(view["captured_at"]), self.resolver.max_age_ns, self.clock
+                )
+                or len({r["resource_id"] for r in view["resources"]})
+                != len(view["resources"])
+                or not {b["resource_id"] for b in inv["bindings"]}.issubset(
+                    r["resource_id"] for r in view["resources"]
+                )
                 or view["protection_epoch"]
                 != inv["safety"]["expected_protection_epoch"]
             ):

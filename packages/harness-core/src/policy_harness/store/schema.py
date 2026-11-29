@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS task_events(
  offset INTEGER PRIMARY KEY, task TEXT REFERENCES tasks, kind TEXT, data BLOB);
 CREATE INDEX IF NOT EXISTS events_by_task ON task_events(task,offset);
 CREATE TABLE IF NOT EXISTS briefs(inv TEXT PRIMARY KEY REFERENCES attempts, due INTEGER, closed INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS mutation_requests(operation TEXT,key TEXT,inv TEXT UNIQUE,digest TEXT NOT NULL,body BLOB NOT NULL,PRIMARY KEY(operation,key));
 CREATE TABLE IF NOT EXISTS admission_reads(seq INTEGER PRIMARY KEY,inv TEXT REFERENCES attempts,operation TEXT,payload BLOB);
 CREATE TABLE IF NOT EXISTS pending_execution_reads(inv TEXT PRIMARY KEY REFERENCES attempts);
 CREATE TABLE IF NOT EXISTS read_schedule(inv TEXT PRIMARY KEY REFERENCES attempts,due INTEGER NOT NULL);
@@ -38,6 +39,9 @@ CREATE TABLE IF NOT EXISTS resync_checkpoints(task TEXT REFERENCES tasks,rev INT
  baseline INTEGER,processed INTEGER,high INTEGER,cause TEXT,active INTEGER NOT NULL DEFAULT 0,evidence BLOB,PRIMARY KEY(task,rev));
 CREATE TABLE IF NOT EXISTS baseline_holds(body TEXT,event TEXT,protection TEXT,PRIMARY KEY(body,event));
 CREATE TABLE IF NOT EXISTS resource_fences(body TEXT,resource TEXT,cause TEXT,inv TEXT REFERENCES attempts,PRIMARY KEY(body,resource,cause));
+CREATE TABLE IF NOT EXISTS producer_sequences(producer TEXT,boot TEXT,sequence INTEGER NOT NULL,PRIMARY KEY(producer,boot));
+CREATE TABLE IF NOT EXISTS control_outbox(inv TEXT PRIMARY KEY REFERENCES attempts,message_id TEXT UNIQUE NOT NULL,
+ operation TEXT NOT NULL,payload BLOB NOT NULL,delivered INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS brief_controls(inv TEXT PRIMARY KEY REFERENCES attempts,operation TEXT);
 CREATE TABLE IF NOT EXISTS task_fences(task TEXT REFERENCES tasks,rev INTEGER,cause TEXT,PRIMARY KEY(task,rev,cause));
 CREATE TABLE IF NOT EXISTS protection_receipts(id TEXT PRIMARY KEY,event TEXT,task TEXT REFERENCES tasks,payload BLOB NOT NULL);

@@ -155,10 +155,20 @@ class Reconciler:
                 self.store.apply_execution(row["inv"], reply)
                 doc = reply.value
                 self.store.event(row["task"], "cancel_read", dict(doc))
-                if doc["cancel"]["state"] == "NONE" and not suppressed:
-                    state = "QUEUED"
-                elif "result" in doc and doc["cancel"]["state"] != "NONE":
+                if "result" in doc:
                     state = "DONE"
+                    db.execute(
+                        "UPDATE attempts SET state='CANCEL_SETTLING' WHERE inv=? AND state NOT IN ('RECONCILED','CLOSED')",
+                        (row["inv"],),
+                    )
+                    self.store.queue_control(
+                        row["inv"],
+                        "REVOKE"
+                        if doc["cancel"]["state"] in ("ACCEPTED", "COMPLETED")
+                        else "END",
+                    )
+                elif doc["cancel"]["state"] == "NONE" and not suppressed:
+                    state = "QUEUED"
             elif row["state"] == "QUEUED":
                 suppressed = int(reply.advice.suppress_resend)
             db.execute(

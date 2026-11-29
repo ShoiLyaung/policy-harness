@@ -97,6 +97,8 @@ class CoreAPI:
         return task
 
     def cancel_task(self, principal: str, task_id: str, client_request_id: str) -> str:
+        if not principal or not client_request_id:
+            raise ValueError("principal and request ID required")
         with self.store.transaction():
             self.query_task(principal, task_id)
             if self._request(principal, "cancel", client_request_id, task_id) is None:
@@ -105,14 +107,32 @@ class CoreAPI:
                     (principal, "cancel", client_request_id, task_id, task_id),
                 )
                 self.store.db.execute(
-                    "UPDATE tasks SET state='CANCEL_REGISTERED' WHERE id=? AND state NOT IN ('SUCCESS','FAILED')",
+                    "UPDATE tasks SET state='CANCEL_REGISTERED' WHERE id=? AND state NOT IN ('SUCCESS','FAILED','CANCEL_SETTLED')",
                     (task_id,),
                 )
-                for attempt in self.store.db.execute(
-                    "SELECT inv FROM attempts WHERE task=? AND state NOT IN ('FROZEN','CLOSED','REJECTED','ABSENCE_PROVEN')",
-                    (task_id,),
+                for row in self.store.db.execute(
+                    "SELECT inv,state FROM attempts WHERE task=?", (task_id,)
                 ):
-                    self.store.enqueue_cancel(attempt[0], client_request_id)
+                    if row["state"] == "FROZEN":
+                        self.store.db.execute(
+                            "UPDATE attempts SET state='WITHDRAWN' WHERE inv=?",
+                            (row["inv"],),
+                        )
+                        self.store.queue_control(row["inv"], "REVOKE")
+                    elif row["state"] in (
+                        "ADMITTED",
+                        "PENDING",
+                        "UNKNOWN",
+                        "RECOVER",
+                        "CREATE_POSSIBLY_SENT",
+                    ):
+                        self.store.enqueue_cancel(row["inv"], client_request_id)
+                    elif row["state"] == "VERIFY":
+                        self.store.db.execute(
+                            "UPDATE attempts SET state='CANCEL_SETTLING' WHERE inv=?",
+                            (row["inv"],),
+                        )
+                        self.store.queue_control(row["inv"], "END")
                 self.store.event(task_id, "cancel_registered", {})
         return "REGISTERED"
 

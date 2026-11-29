@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, Literal, TypedDict
 
 from ..contracts.errors import LocalContractError
@@ -79,9 +79,12 @@ class CoreExecutionClient:
     ) -> None:
         self.operations = operations
         self.transport = transport
+        self.freeze_mutation: Callable[[PreparedRequest], PreparedRequest] | None = None
         self.policy = ErrorPolicy() if policy is None else policy
 
     def _exchange(self, request: PreparedRequest) -> Valid[Any] | UncertainTransport:
+        if self.freeze_mutation is not None:
+            request = self.freeze_mutation(request)
         try:
             raw = self.transport.exchange(request)
         except TransportIOError:

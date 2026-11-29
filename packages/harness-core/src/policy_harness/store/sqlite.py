@@ -2,10 +2,12 @@ import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 
-from ..canonical import jcs_bytes
-from ..contracts.operations import Valid
+from ..canonical import jcs_bytes, sha256_digest
+from ..contracts.errors import LocalContractError
+from ..contracts.operations import PreparedRequest, Valid
 from ..model import Wire
 from ..runtime import IdSource
 from ..s1.client import AdmissionRecord, Execution, InvocationLookup
@@ -20,7 +22,7 @@ class Store:
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
-        self.db.executescript(DDL)
+        self.db.executescript("BEGIN IMMEDIATE;\n" + DDL + "\nCOMMIT;")
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
@@ -46,6 +48,27 @@ class Store:
             (task, kind, jcs_bytes(data)),
         )
 
+    def next_sequence(self, producer: str, boot: str) -> int:
+        # Existing databases used the event offset for sequence allocation.
+        self.db.execute(
+            """INSERT OR IGNORE INTO producer_sequences
+            SELECT ?,?,COALESCE(MAX(offset),0) FROM task_events""",
+            (producer, boot),
+        )
+        row = self.db.execute(
+            """UPDATE producer_sequences SET sequence=sequence+1
+            WHERE producer=? AND boot=? RETURNING sequence""",
+            (producer, boot),
+        ).fetchone()
+        return int(row[0])
+
+    def queue_control(self, inv: str, operation: str) -> None:
+        self.db.execute(
+            """INSERT INTO brief_controls VALUES(?,?) ON CONFLICT(inv) DO UPDATE
+            SET operation='REVOKE' WHERE excluded.operation='REVOKE'""",
+            (inv, operation),
+        )
+
     def task(self, task_id: str) -> Wire:
         row = self.db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
         if row is None:
@@ -55,6 +78,39 @@ class Store:
             if task[field] is not None:
                 task[field] = json.loads(task[field])
         return task
+
+    def freeze_mutation(self, request: PreparedRequest) -> PreparedRequest:
+        if (
+            request.op not in ("createExecution", "cancelExecution")
+            or request.body is None
+        ):
+            return request
+        doc = json.loads(request.body)
+        inv = doc.get("invocation_id")
+        key = doc["idempotency_key"]
+        digest = sha256_digest(doc)
+        with self.transaction():
+            row = self.db.execute(
+                "SELECT * FROM mutation_requests WHERE (operation=? AND key=?) OR inv=?",
+                (request.op, key, inv),
+            ).fetchone()
+            if row:
+                if row["digest"] != digest:
+                    raise LocalContractError("conflicting frozen mutation")
+                return replace(request, body=row["body"])
+            # Frozen attempts in a database created before the mutation journal
+            # still own both identities, even before their first send.
+            if inv is not None:
+                frozen = self.db.execute(
+                    "SELECT invocation FROM attempts WHERE inv=? OR key=?", (inv, key)
+                ).fetchone()
+                if frozen and sha256_digest(json.loads(frozen[0])) != digest:
+                    raise LocalContractError("conflicting frozen invocation")
+            self.db.execute(
+                "INSERT INTO mutation_requests VALUES(?,?,?,?,?)",
+                (request.op, key, inv, digest, request.body),
+            )
+        return request
 
     def _check_mapping(self, inv: str, handle: str | None) -> None:
         row = self.db.execute(

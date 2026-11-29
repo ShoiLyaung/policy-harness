@@ -47,10 +47,16 @@ def test_crash_matrix_restart(rig, cut):
     with pytest.raises(SimulatedCrash):
         r.driver.run_until_idle()
     before = list(r.store.db.execute("SELECT inv,key,invocation,brief FROM attempts"))
+    expected_before = int(cut != "before_freeze_commit")
+    assert len(before) == expected_before
+    assert (
+        r.store.db.execute("SELECT COUNT(*) FROM briefs").fetchone()[0]
+        == expected_before
+    )
     restart(r)
     r.driver.run_until_idle()
     after = list(r.store.db.execute("SELECT inv,key,invocation,brief FROM attempts"))
-    if before:
+    if expected_before:
         assert list(before[0]) == list(after[0])
     assert len(after) == 1
     if cut == "after_send_intent":
@@ -111,3 +117,45 @@ def test_crash_matrix_cancel_effect_before_commit(rig, monkeypatch):
         and doc["cancel"]["accepted_at"] == winner["accepted_at"]
     )
     assert r.provider.activations == 1
+
+
+@pytest.mark.parametrize("cut", ["control_persisted", "control_pushed"])
+def test_control_outbox_replays_identical_bytes(rig, cut):
+    r = rig
+
+    def crash(point):
+        if point == cut:
+            raise SimulatedCrash(point)
+
+    r.executor.crash = crash
+    with pytest.raises(SimulatedCrash):
+        r.driver.run_until_idle()
+    pending = r.store.db.execute("SELECT * FROM control_outbox").fetchone()
+    assert (
+        pending["delivered"] == 0
+        and r.store.db.execute("SELECT closed FROM briefs").fetchone()[0] == 1
+    )
+    import json
+
+    assert json.loads(pending["payload"])["message_id"] == pending["message_id"]
+    restart(r)
+    sent = []
+    push = r.monitor.push
+
+    def capture(body):
+        sent.append(body)
+        push(body)
+
+    r.monitor.push = capture
+    r.driver.run_until_idle()
+    assert sent == [pending["payload"]]
+    assert r.monitor.applied_controls == {pending["message_id"]}
+    assert r.store.db.execute("SELECT delivered FROM control_outbox").fetchone()[0] == 1
+    with r.store.transaction():
+        r.store.queue_control(pending["inv"], "REVOKE")
+    r.driver.run_until_idle()
+    assert sent == [pending["payload"]]
+    audit = r.api.stream_task_events("user", r.task)[-1]
+    assert (
+        audit["kind"] == "control_superseded" and audit["data"]["operation"] == "REVOKE"
+    )

@@ -22,6 +22,7 @@ class FakeS1:
         self.stop_fault = False
         self.faults = []
         self.calls = []
+        self.exchanges = []
         self.covered_from = {"t": 0, "clock_domain": self.s0.clock.now().clock_domain}
 
     def inject(self, op, when, status):
@@ -44,6 +45,7 @@ class FakeS1:
 
     def exchange(self, req):
         self.calls.append(req.op)
+        self.exchanges.append(req)
         inject = (
             self.faults.pop(0) if self.faults and self.faults[0][0] == req.op else None
         )

@@ -1,7 +1,6 @@
 import json
 
 import pytest
-from policy_harness.contracts.operations import Valid
 from policy_harness.reconcile import absence_proven
 
 
@@ -87,8 +86,27 @@ def test_reconcile_create_identity_and_cancel_merge(rig, terminal_first):
     original = r.client.create(a["invocation"], key=a["key"])
     eid = original.value["execution_id"]
     inv = json.loads(a["invocation"])
+    from policy_harness.contracts.errors import LocalContractError
+
+    from .test_ph_crash_matrix import restart
+
+    restart(r)
+    assert (
+        r.client.create(json.dumps(inv, indent=2).encode(), key=a["key"]).value
+        == original.value
+    )
+    creates = [
+        request for request in r.provider.exchanges if request.op == "createExecution"
+    ]
+    assert len(creates) == 3 and all(
+        req.body == a["invocation"] and req.headers["idempotency-key"] == a["key"]
+        for req in creates
+    )
+    count = len(r.provider.exchanges)
     for changed in ({"idempotency_key": "other"}, {"invocation_id": "other"}):
-        assert not isinstance(r.client.create({**inv, **changed}), Valid)
+        with pytest.raises(LocalContractError):
+            r.client.create({**inv, **changed})
+    assert len(r.provider.exchanges) == count
     assert r.provider.activations == 1
     if terminal_first:
         assert r.client.execution(eid).value["state"] == "SUCCEEDED"
@@ -100,7 +118,20 @@ def test_reconcile_create_identity_and_cancel_merge(rig, terminal_first):
             "idempotency_key": key,
         }
         winners.append(r.client.cancel(eid, cancel, key=key).value["cancel"])
+        if len(winners) == 1:
+            restart(r)
         r.clock.advance(1)
+    cancels = [req for req in r.provider.exchanges if req.op == "cancelExecution"]
+    assert len(cancels) == 3 and cancels[0].body == cancels[2].body
+    assert (
+        cancels[0].headers["idempotency-key"]
+        == cancels[2].headers["idempotency-key"]
+        == "c1"
+    )
+    count = len(r.provider.exchanges)
+    with pytest.raises(LocalContractError):
+        r.client.cancel(eid, {**cancel, "reason_code": "user/changed"}, key="c1")
+    assert len(r.provider.exchanges) == count
     assert winners[0] == winners[1] == winners[2]
     assert winners[0]["state"] == ("TOO_LATE" if terminal_first else "ACCEPTED")
 

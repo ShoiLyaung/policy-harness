@@ -8,7 +8,6 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from .canonical import jcs_bytes
 from .contracts.operations import Correlation, Valid
-from .evidence import by_resource, clearance_for, historical_join
 from .executor import Executor
 from .model import Wire, stamp
 from .runtime import is_fresh
@@ -41,6 +40,7 @@ class InterruptIngestor:
         self.inputs = inputs
         self.monitor_id = monitor_id
         self.authority = authority
+        self.executor.authority = authority
         self.baseline_rules = baseline_rules
 
     def subscribe(self, producer: str, boot: str, cursor: int) -> None:
@@ -73,10 +73,7 @@ class InterruptIngestor:
                 "ABSENCE_PROVEN",
             ):
                 self.store.enqueue_cancel(row["inv"], cause)
-            self.store.db.execute(
-                "INSERT OR IGNORE INTO brief_controls VALUES(?, 'REVOKE')",
-                (row["inv"],),
-            )
+            self.store.queue_control(row["inv"], "REVOKE")
         self.store.event(
             task_id, "outbox_frozen", {"revision": task["revision"], "cause": cause}
         )
@@ -330,70 +327,8 @@ class InterruptIngestor:
             )
             if not isinstance(reply, Valid):
                 return False
-            doc: Wire = dict(reply.value)
-            if "result" not in doc or not historical_join(doc, self.executor.world):
-                return False
-            view = doc["core_evidence"]
-            if (
-                view.get("availability") != "AVAILABLE"
-                or view["boot_fenced"]
-                or not is_fresh(
-                    stamp(view["captured_at"]), 250_000_000, self.executor.clock
-                )
-            ):
-                return False
-            resources = by_resource(view["resources"])
-            summary = doc["result"]["evidence"]["controller_summary"]
-            fault = summary["record_id"]
-            if not summary["stable"] and (doc["state"], doc["cancel"]["state"]) != (
-                "FAILED",
-                "ACCEPTED",
-            ):
-                return False
-            with self.store.transaction():
-                self.store.apply_execution(row["inv"], reply)
-                for disp in doc["result"]["resource_dispositions"]:
-                    rid = disp["resource_id"]
-                    live = resources.get(rid)
-                    if (
-                        not live
-                        or live["stable"] != "TRUE"
-                        or live["active_claims"]
-                        or live["protection_ids"]
-                        or live["dependent_execution_ids"]
-                    ):
-                        ready = False
-                    if disp["disposition"] != "QUARANTINED":
-                        continue
-                    body = inv["body_ref"]["body_id"]
-                    cleared = clearance_for(
-                        doc, rid, self.authority, self.executor.clock
-                    )
-                    if cleared:
-                        self.store.db.execute(
-                            "DELETE FROM resource_fences WHERE body=? AND resource=? AND cause=?",
-                            (body, rid, fault),
-                        )
-                        self.store.event(
-                            task,
-                            "resource_cleared",
-                            {
-                                "resource_id": rid,
-                                "record_ref": cleared,
-                                "fault_record_ref": fault,
-                            },
-                        )
-                    else:
-                        ready = False
-                        self.store.db.execute(
-                            "INSERT OR IGNORE INTO resource_fences VALUES(?,?,?,?)",
-                            (body, rid, fault, row["inv"]),
-                        )
-                        self.store.event(
-                            task,
-                            "resource_quarantined",
-                            {"resource_id": rid, "fault_record_ref": fault},
-                        )
+            if not self.executor.settle_terminal(row, reply):
+                ready = False
         return ready
 
     def complete_resync(self, task_id: str) -> bool:

@@ -81,13 +81,24 @@ def test_transport_invariance_exhaustive(rig):
     )
 
 
-def test_transport_invariance_seeded_workflows(rig):
+def test_transport_invariance_seeded_workflows(rig, monkeypatch):
     r = rig
     frozen(r)
     r.provider.auto_finish = False
 
+    from dataclasses import replace
+
+    initial = r.clock.now()
+    r.executor.reconciler.prior_grants = lambda inv, view: (
+        inv["invocation_id"] not in r.s0.prior_grants
+    )
+
     # Restore the exact frozen outbox and external ledger for every comparison.
     def replay(faults, after, policy):
+        now = initial
+        monkeypatch.setattr(r.clock, "now", lambda: now)
+        r.provider.auto_finish = False
+        r.s0.prior_grants.clear()
         r.client.policy = policy
         r.provider.admissions.clear()
         r.provider.create_keys.clear()
@@ -104,11 +115,17 @@ def test_transport_invariance_seeded_workflows(rig):
                 "pending_execution_reads",
                 "admission_reads",
                 "body_snapshots",
+                "control_outbox",
+                "brief_controls",
+                "task_fences",
+                "resource_fences",
                 "execution_revisions",
                 "cancel_intents",
             ):
                 db.execute("DELETE FROM " + table)
             db.execute("UPDATE attempts SET state='FROZEN',execution=NULL,latest=NULL")
+            db.execute("UPDATE briefs SET closed=0")
+            db.execute("UPDATE nodes SET state='ACTIVE'")
             db.execute("UPDATE tasks SET state='ACTIVE'")
         if faults:
             r.provider.inject(
@@ -143,7 +160,25 @@ def test_transport_invariance_seeded_workflows(rig):
             r.executor.reconciler.cancel_step()
             db.execute("UPDATE cancel_intents SET due=0")
             r.executor.reconciler.cancel_step()
-        _, eid, latest = state(r)
+            r.provider.auto_finish = True
+            now = replace(now, t=now.t + 20_000_000)
+            r.driver.run_until_idle()
+        else:
+            now = replace(now, t=now.t + 1_000_000_000)
+            r.executor.reconciler.lookup(
+                db.execute("SELECT * FROM attempts").fetchone()
+            )
+            r.driver.reobserve(r.task)
+        task_state = r.store.task(r.task)["state"]
+        attempt_state, eid, latest = state(r)
+        assert (task_state, attempt_state) == (
+            ("CANCEL_SETTLED", "RECONCILED") if after else ("SUCCESS", "ABSENCE_PROVEN")
+        )
+        fences = tuple(
+            tuple(map(tuple, db.execute("SELECT * FROM " + table + " ORDER BY rowid")))
+            for table in ("task_fences", "resource_fences", "baseline_holds")
+        )
+
         return (
             json.loads(
                 db.execute(
@@ -153,6 +188,9 @@ def test_transport_invariance_seeded_workflows(rig):
             eid,
             json.loads(latest)["cancel"] if latest else None,
             r.provider.activations,
+            task_state,
+            attempt_state,
+            fences,
         )
 
     for seed in range(200):
