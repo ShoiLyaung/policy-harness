@@ -70,6 +70,13 @@ def test_reconcile_absence_requires_fresh_complete_read(rig):
             inv, {**late, field: value}, r.clock, lambda i, e: True
         )
     assert r.store.task(r.task)["state"] == "REOBSERVE" and r.provider.activations == 0
+    r.world.occluded = True
+    r.driver.reobserve(r.task)
+    assert r.store.task(r.task)["state"] == "REOBSERVE"
+    r.world.occluded = False
+    r.driver.reobserve(r.task)
+    assert r.api.query_task("user", r.task)["nodes"] == {"find": "DONE"}
+    assert r.store.task(r.task)["state"] == "SUCCESS" and r.provider.activations == 0
 
 
 @pytest.mark.parametrize("terminal_first", [True, False])
@@ -96,3 +103,58 @@ def test_reconcile_create_identity_and_cancel_merge(rig, terminal_first):
         r.clock.advance(1)
     assert winners[0] == winners[1] == winners[2]
     assert winners[0]["state"] == ("TOO_LATE" if terminal_first else "ACCEPTED")
+
+
+@pytest.mark.parametrize("unstable_first", [False, True])
+def test_duplicate_absence_evidence(rig, unstable_first):
+    from policy_harness.model import timestamp
+
+    r = rig
+    inv = json.loads(frozen(r)["invocation"])
+    r.clock.advance(inv["start_deadline"]["t"] - r.clock.now().t + 1)
+    view = r.s0.evidence()
+    rid = inv["bindings"][0]["resource_id"]
+    row = next(x for x in view["resources"] if x["resource_id"] == rid)
+    view["resources"].insert(
+        0 if unstable_first else len(view["resources"]), {**row, "stable": "FALSE"}
+    )
+    lookup = {
+        "core_evidence": view,
+        "checked_at": timestamp(r.clock),
+        "ledger_covered_from": inv["issued_at"],
+    }
+    assert not absence_proven(inv, lookup, r.clock, lambda *_: True)
+
+
+@pytest.mark.parametrize("op", ["create", "lookup"])
+def test_store_preserves_execution_mapping(rig, op):
+    from policy_harness.s1.port import RawReply
+
+    r = rig
+    a = frozen(r)
+    r.driver.step()
+    doc = dict(r.provider.admissions[a["inv"]], execution_id="different")
+    if op == "create":
+        req = r.client.operations.prepare("createExecution", body=a["invocation"])
+        apply = r.store.apply_admission
+    else:
+        req = r.client.operations.prepare(
+            "lookupInvocation", path={"invocation_id": a["inv"]}
+        )
+        doc.update(
+            core_evidence=r.s0.evidence(),
+            checked_at=json.loads(a["invocation"])["issued_at"],
+            ledger_covered_from=json.loads(a["invocation"])["issued_at"],
+        )
+        apply = r.store.apply_lookup
+    reply = r.client.operations.decode(
+        req,
+        RawReply(200, "application/json", json.dumps(doc).encode()),
+        r.client.policy,
+    )
+    with pytest.raises(ValueError, match="mapping"), r.store.transaction():
+        apply(a["inv"], reply)
+    assert (
+        r.store.db.execute("SELECT execution FROM attempts").fetchone()[0]
+        == "exec." + a["inv"]
+    )

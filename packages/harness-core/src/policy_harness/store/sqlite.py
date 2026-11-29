@@ -56,10 +56,18 @@ class Store:
                 task[field] = json.loads(task[field])
         return task
 
+    def _check_mapping(self, inv: str, handle: str | None) -> None:
+        row = self.db.execute(
+            "SELECT execution FROM attempts WHERE inv=?", (inv,)
+        ).fetchone()
+        if row is None or (row[0] is not None and row[0] != handle):
+            raise ValueError("conflicting invocation mapping")
+
     def apply_admission(self, inv: str, reply: Valid[AdmissionRecord]) -> None:
         if reply.op != "createExecution" or reply.value["invocation_id"] != inv:
             raise ValueError("uncorrelated admission")
         record = reply.value
+        self._check_mapping(inv, record.get("execution_id"))
         self.db.execute(
             "INSERT INTO admission_reads(inv,operation,payload) VALUES(?,?,?)",
             (inv, reply.op, reply.raw),
@@ -73,6 +81,7 @@ class Store:
         doc = reply.value
         if reply.op != "lookupInvocation" or doc["invocation_id"] != inv:
             raise ValueError("uncorrelated lookup")
+        self._check_mapping(inv, doc.get("execution_id"))
         self.db.execute(
             "INSERT INTO admission_reads(inv,operation,payload) VALUES(?,?,?)",
             (inv, reply.op, reply.raw),

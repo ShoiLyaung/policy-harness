@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from .model import Truth, Wire
@@ -24,6 +24,7 @@ class Context:
     entities: dict[str, Wire]
     # Authenticated deployment evaluators attest to a specific predicate and its bound arguments.
     qualifications: dict[str, Observation]
+    maintained_tokens: dict[str, str] = field(default_factory=dict)
 
 
 class ContextSource(Protocol):

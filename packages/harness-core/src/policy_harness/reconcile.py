@@ -41,6 +41,8 @@ def absence_proven(
     ):
         return False
     resources = {r["resource_id"]: r for r in evidence["resources"]}
+    if len(resources) != len(evidence["resources"]):
+        return False
     for binding in inv["bindings"]:
         row = resources.get(binding["resource_id"])
         if (

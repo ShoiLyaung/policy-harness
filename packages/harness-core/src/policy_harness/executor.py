@@ -3,7 +3,7 @@ import sqlite3
 from collections.abc import Callable
 
 from .briefs import BriefScheduler
-from .canonical import jcs_bytes
+from .canonical import jcs_bytes, sha256_digest
 from .context import ContextSource
 from .contracts.operations import Correlation, Valid
 from .evidence import historical_join
@@ -88,7 +88,7 @@ class Executor:
         obs = self.world.observe(task, node.when)
         if obs is None or obs.revision != task["revision"]:
             return "UNKNOWN"
-        return self.verifier.effect_holds(node.when, obs)
+        return self.verifier.effect_holds(task, node.when, obs)
 
     def prepare(
         self,
@@ -204,9 +204,8 @@ class Executor:
         node = next(n for n in graph.nodes if n.id == row["node"])
         if self.branch_guard(task, node) != "TRUE":
             raise Blocked("NEED_EVIDENCE", "selected branch condition changed")
-        refreshed = self.resolver.resolve(
-            task, node, self.world.snapshot(task), self.tokens(task)
-        )
+        ctx = self.world.snapshot(task)
+        refreshed = self.resolver.resolve(task, node, ctx, self.tokens(task))
         refreshed_fields = dict(refreshed.fields)
         for field in ("targets", "forbidden_targets"):
             if any(
@@ -232,13 +231,18 @@ class Executor:
                 "BLOCKED", "frozen binding, epoch, or deadline no longer current"
             )
         resources = {b["resource_id"]: b["access"] for b in inv["bindings"]}
+        concurrent = set(resources.items())
+        concurrent_writer = False
+        writes = {"TAKEOVER", "DRIVE"}
         for other in self.store.db.execute(
             """SELECT invocation FROM attempts WHERE inv!=? AND state IN
                    ('CREATE_POSSIBLY_SENT','UNKNOWN','PENDING','ADMITTED','VERIFY','RECOVER')""",
             (row["inv"],),
         ):
             previous = json.loads(other[0])
-            if previous["body_ref"] == inv["body_ref"] and any(
+            if previous["body_ref"]["body_id"] != inv["body_ref"]["body_id"]:
+                continue
+            if any(
                 b["resource_id"] in resources
                 and (
                     b["access"] in ("DRIVE", "TAKEOVER")
@@ -247,6 +251,47 @@ class Executor:
                 for b in previous["bindings"]
             ):
                 raise Blocked("NEED_EVIDENCE", "overlapping unresolved attempt")
+            bindings = {(b["resource_id"], b["access"]) for b in previous["bindings"]}
+            concurrent.update(bindings)
+            if writes.intersection(resources.values()) and any(
+                access in writes for _, access in bindings
+            ):
+                if previous["body_ref"] != inv["body_ref"]:
+                    raise Blocked(
+                        "NEED_EVIDENCE", "concurrent profile revision mismatch"
+                    )
+                concurrent_writer = True
+        if concurrent_writer:
+            scope = {(rid, access) for rid, access in concurrent if access != "OBSERVE"}
+            for combo in ctx.body["compatible_combinations"]:
+                approved = {
+                    (b["resource_id"], b["access"])
+                    for b in combo["bindings"]
+                    if b["access"] != "OBSERVE"
+                }
+                if scope != approved:
+                    continue
+                predicates = [
+                    sha256_digest(
+                        [
+                            inv["body_ref"],
+                            combo["combination_id"],
+                            combo["bindings"],
+                            condition,
+                        ]
+                    )
+                    for condition in combo["conditions"]
+                ]
+                if all(
+                    self.verifier.effect_holds(task, key, ctx.qualifications.get(key))
+                    == "TRUE"
+                    for key in predicates
+                ):
+                    break
+            else:
+                raise Blocked(
+                    "NEED_EVIDENCE", "no qualified concurrent resource combination"
+                )
         with self.store.transaction():
             if self.store.db.execute(
                 "SELECT 1 FROM baseline_holds WHERE body=?",
@@ -382,6 +427,12 @@ class Executor:
     def verify(self, row: sqlite3.Row) -> None:
         task = self.store.task(row["task"])
         if task["revision"] != row["rev"]:
+            with self.store.transaction():
+                self.store.event(
+                    task["id"],
+                    "stale_verification",
+                    {"invocation_id": row["inv"], "revision": row["rev"]},
+                )
             return
         graph = PlanGraph.decode(task["graph"])
         node = next(n for n in graph.nodes if n.id == row["node"])
@@ -404,7 +455,14 @@ class Executor:
         findings = [(p, s, self.world.observe(task, p)) for p, s in subjects]
         with self.store.transaction():
             current = self.store.task(task["id"])
-            if current["revision"] != row["rev"] or current["state"] != "ACTIVE":
+            if current["revision"] != row["rev"]:
+                self.store.event(
+                    task["id"],
+                    "stale_verification",
+                    {"invocation_id": row["inv"], "revision": row["rev"]},
+                )
+                return
+            if current["state"] != "ACTIVE":
                 return
             for predicate, subject, obs in findings:
                 doc = self.verifier.evaluate(

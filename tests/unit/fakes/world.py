@@ -74,7 +74,12 @@ class FakeWorld:
                     "TRUE",
                 )
         return Context(
-            self.s0.body, self.s0.evidence(), self.roles, entities, qualifications
+            self.s0.body,
+            self.s0.evidence(),
+            self.roles,
+            entities,
+            qualifications,
+            dict(self.s0.tokens),
         )
 
     def controller_record(self, ref):
@@ -125,7 +130,7 @@ class FakeWorld:
             f"vision.{self.counter}",
             "independent.camera",
             self.clock.now(),
-            actual or "none",
+            target,
             task["revision"],
             predicate,
             "UNKNOWN" if self.occluded else "TRUE" if actual == target else "FALSE",

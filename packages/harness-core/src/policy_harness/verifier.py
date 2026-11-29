@@ -14,15 +14,21 @@ class Verifier:
     def terminated(self, execution: Wire, joined: bool) -> Truth:
         if "result" not in execution or not joined:
             return "UNKNOWN"
+        if execution.get("cancel", {}).get("state") == "ACCEPTED":
+            return "UNKNOWN"
         return (
             "TRUE"
             if execution["result"]["evidence"]["controller_summary"]["stable"]
             else "UNKNOWN"
         )
 
-    def effect_holds(self, predicate: str, observation: Observation | None) -> Truth:
+    def effect_holds(
+        self, task: Wire, predicate: str, observation: Observation | None
+    ) -> Truth:
         if (
             observation is None
+            or observation.revision != task["revision"]
+            or observation.target != task["intent"]["target"]
             or not observation.ref
             or not observation.source
             or observation.predicate != predicate
@@ -35,11 +41,12 @@ class Verifier:
         if (
             observation is None
             or observation.revision != task["revision"]
+            or observation.target != task["intent"]["target"]
             or observation.truth == "UNKNOWN"
             or not is_fresh(observation.captured, self.max_age_ns, self.clock)
         ):
             return "UNKNOWN"
-        return "TRUE" if observation.target == task["intent"]["target"] else "FALSE"
+        return observation.truth
 
     def evaluate(
         self,
@@ -54,7 +61,7 @@ class Verifier:
         checks = {
             "accepted": self.accepted(execution),
             "terminated": self.terminated(execution, joined),
-            "effect_holds": self.effect_holds(predicate, observation),
+            "effect_holds": self.effect_holds(task, predicate, observation),
             "intent_satisfied": self.intent_satisfied(task, observation),
         }
         verdict = (
@@ -78,7 +85,9 @@ class Verifier:
                 {
                     "predicate": {"id": predicate, "args": [task["intent"]["target"]]},
                     "value": checks["effect_holds"],
-                    "evidence_refs": [observation.ref] if observation else [],
+                    "evidence_refs": [observation.ref]
+                    if observation and checks["effect_holds"] != "UNKNOWN"
+                    else [],
                 }
             ],
         }

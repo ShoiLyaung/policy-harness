@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from .authorization import DeploymentAuthorization
 from .canonical import sha256_digest
 from .context import Context
+from .contracts.errors import LocalContractError
 from .evidence import by_resource
 from .model import Blocked, Wire, stamp
 from .plan import PlanNode
@@ -48,7 +49,8 @@ def primary_contact_source(body: Wire, resource: Wire, selector: Wire) -> Wire:
             continue
         axes = resource.get("axis_roles", {})
         expected = [
-            axes.get(selector["channel_axis_roles"][c["channel_id"]]) for c in channels
+            axes.get(selector.get("channel_axis_roles", {}).get(c["channel_id"]))
+            for c in channels
         ]
         if (
             None in expected
@@ -94,7 +96,20 @@ class Resolver:
             "composition"
         ] not in ("ATOMIC", "PROVIDER_COMPOSITE"):
             raise Blocked("BLOCKED", "capability is not executable")
-        self.registry.contracts.compile(card["parameter_schema"]).validate(node.params)
+        try:
+            self.registry.contracts.compile(card["parameter_schema"]).validate(
+                node.params
+            )
+        except LocalContractError as exc:
+            raise Blocked(
+                "BLOCKED", "invalid capability parameters", node.capability
+            ) from exc
+        if not {r["kind"] for r in ctx.body["resources"]}.issuperset(
+            card["body_requirements"]["resource_kinds"]
+        ):
+            raise Blocked(
+                "BLOCKED", "required resource kind unavailable", node.capability
+            )
         profiles = {p["profile_id"] for p in ctx.body["s0_profiles"]}
         if not profiles.issuperset(card["body_requirements"]["required_profiles"]):
             raise Blocked("BLOCKED", "body profile requirements unmet")
@@ -129,8 +144,10 @@ class Resolver:
             if row["protection_ids"] or row["active_claims"] or row["stable"] != "TRUE":
                 raise Blocked("BLOCKED", "resource not settled")
             if role["access"] in ("DEPEND", "TAKEOVER"):
-                if rid not in tokens or (
-                    role["access"] == "TAKEOVER" and row["dependent_execution_ids"]
+                if (
+                    rid not in tokens
+                    or ctx.maintained_tokens.get(rid) != tokens[rid]
+                    or (role["access"] == "TAKEOVER" and row["dependent_execution_ids"])
                 ):
                     raise Blocked(
                         "BLOCKED", "missing handoff or conflicting dependency"
@@ -149,6 +166,16 @@ class Resolver:
         entity_ids = [
             node.params[k] for k in card["semantics"]["grounding"]["target_params"]
         ]
+        for entity in [*entity_ids, *intent["forbidden"]]:
+            try:
+                self.registry.contracts.validate(
+                    "./schemas/common.schema.json#/$defs/EntityRef",
+                    ctx.entities.get(entity),
+                )
+            except LocalContractError as exc:
+                raise Blocked(
+                    "NEED_EVIDENCE", "invalid entity grounding", node.capability
+                ) from exc
         if any(
             e not in ctx.entities
             or not is_fresh(

@@ -29,8 +29,6 @@ def test_registry_resolver_evidence_gate(rig, monkeypatch, issue):
     from copy import deepcopy
     from dataclasses import replace
 
-    from policy_harness.contracts.errors import LocalContractError
-
     r = rig
     original = r.world.snapshot
 
@@ -49,12 +47,9 @@ def test_registry_resolver_evidence_gate(rig, monkeypatch, issue):
         return replace(ctx, entities=entities)
 
     monkeypatch.setattr(r.world, "snapshot", damaged)
-    if issue.startswith("missing"):
-        with pytest.raises(LocalContractError):
-            r.driver.run_until_idle()
-    else:
-        r.driver.run_until_idle()
-        assert r.store.task(r.task)["gap"]["status"] == "NEED_EVIDENCE"
+    r.driver.run_until_idle()
+    assert r.store.task(r.task)["state"] == "BLOCKED"
+    assert r.store.task(r.task)["gap"]["status"] == "NEED_EVIDENCE"
     assert r.provider.activations == 0 and not r.monitor.messages
 
 
@@ -84,3 +79,88 @@ def test_registry_resolver_generic_dispatch(rig):
         {"role": "camera", "resource_id": "sensor.alternative", "access": "OBSERVE"}
     ]
     assert inv["capability_ref"]["schema_digest"] == card["schema_digest"]
+
+
+def test_invalid_plan_does_not_stop_other_tasks(rig):
+    from dataclasses import replace
+
+    r = rig
+    graph = r.planner.plans["primary"]
+    r.planner.plans["bad"] = replace(graph, nodes=(replace(graph.nodes[0], params={}),))
+    bad = r.api.submit_task("user", "bad", {**r.intent, "plan": "bad"}).task_id
+    good = r.api.submit_task("user", "good", r.intent).task_id
+    r.driver.run_until_idle()
+    assert (
+        r.store.task(bad)["state"] == "BLOCKED"
+        and r.store.task(good)["state"] == "SUCCESS"
+    )
+
+
+def test_required_resource_kind_and_axisless_sensor(rig):
+    from policy_harness.resolver import primary_contact_source
+
+    r = rig
+    c = r.registry.get("tvla.acquire_object")
+    selector = next(
+        p
+        for p in c["semantics"]["preconditions"]
+        if p["id"] == "generic/contact_evidence_available@2"
+    )["args"][1]
+    hand = next(x for x in r.s0.body["resources"] if x["resource_id"] == "RH")
+    sensor = next(
+        x for x in r.s0.body["sensors"] if x["sensor_id"] == "right.hand.force"
+    )
+    del sensor["channels"][0]["axis_id"]
+    with pytest.raises(Blocked):
+        primary_contact_source(r.s0.body, hand, selector)
+    from policy_harness.canonical import schema_digest
+
+    c = r.registry.get("sim.locate_candidates")
+    c["body_requirements"]["resource_kinds"].append("TORSO")
+    c["schema_digest"] = schema_digest(c)
+    r.registry.register(c)
+    r.executor.resolver.authorization = DeploymentAuthorization(
+        frozenset({("user", "g1-inspire", "3", c["schema_digest"])})
+    )
+    r.s0.body["resources"] = [x for x in r.s0.body["resources"] if x["kind"] != "TORSO"]
+    r.driver.run_until_idle()
+    assert r.store.task(r.task)["state"] == "BLOCKED" and not r.trace
+
+
+@pytest.mark.parametrize(
+    "access,problem",
+    [
+        ("DEPEND", "missing"),
+        ("TAKEOVER", "missing"),
+        ("DEPEND", "consumed"),
+        ("TAKEOVER", "dependent"),
+    ],
+)
+def test_handoff_rejects_unusable_token(rig, access, problem):
+    from policy_harness.plan import PlanNode
+
+    r = rig
+    r.world.held = "cup.red"
+    c = r.registry.get(
+        "tvla.move_payload" if access == "DEPEND" else "sim.release_to_support"
+    )
+    node = PlanNode(
+        "n",
+        c["capability_id"],
+        "sim/result@1",
+        {"target_id": "cup.red", "destination_id": "shelf"},
+    )
+    task = r.store.task(r.task)
+    r.s0.tokens["RH"] = "live"
+    ctx = r.world.snapshot(task)
+    tokens = (
+        {}
+        if problem == "missing"
+        else {"RH": "consumed" if problem == "consumed" else "live"}
+    )
+    if problem == "dependent":
+        next(x for x in ctx.evidence["resources"] if x["resource_id"] == "RH")[
+            "dependent_execution_ids"
+        ] = ["busy"]
+    with pytest.raises(Blocked, match="handoff"):
+        r.executor.resolver.resolve(task, node, ctx, tokens)
