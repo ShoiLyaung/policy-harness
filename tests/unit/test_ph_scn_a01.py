@@ -57,3 +57,29 @@ def test_a01_normal_wrong_cup(a01):
     a01.driver.run_until_idle()
     assert a01.api.query_task("user", a01.task)["state"] == "FAILED"
     assert a01.provider.activations == 3
+
+
+def test_f01_lost_receipt(a01, scenarios_dir):
+    r = a01
+    while not r.store.db.execute(
+        "SELECT 1 FROM attempts WHERE node='acquire' AND state='FROZEN'"
+    ).fetchone():
+        assert r.driver.step()
+    r.provider.auto_finish = False
+    r.provider.inject("createExecution", "after", 503)
+    for _ in range(3):
+        assert r.driver.step()
+    from .scenario.vectors import assert_vector, vector
+
+    events = r.api.stream_task_events("user", r.task)
+    identity = records(events, "uncertain_create")[-1]["invocation_id"]
+    rows = {
+        kind: next(
+            (e["cursor"], e["data"])
+            for e in events
+            if e["kind"] == kind and e["data"]["invocation_id"] == identity
+        )
+        for kind in ("lookup_read", "execution_read")
+    }
+    assert_vector(vector(load_case(scenarios_dir, "A01"), "F01"), rows)
+    assert r.provider.activations == 3 and r.trace.count(("CREATE", identity)) == 1

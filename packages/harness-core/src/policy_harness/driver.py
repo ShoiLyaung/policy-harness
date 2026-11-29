@@ -18,6 +18,17 @@ class Driver:
 
     def step(self) -> bool:
         db = self.store.db
+        if self.executor.reconciler.cancel_step():
+            return True
+        unknown = db.execute(
+            """SELECT a.* FROM attempts a LEFT JOIN read_schedule s ON s.inv=a.inv
+              WHERE a.state IN ('UNKNOWN','PENDING','CREATE_POSSIBLY_SENT') AND COALESCE(s.due,0)<=?
+              ORDER BY a.rowid LIMIT 1""",
+            (self.executor.clock.now().t,),
+        ).fetchone()
+        if unknown:
+            self.executor.reconciler.lookup(unknown)
+            return True
         due = db.execute(
             """SELECT a.* FROM attempts a JOIN briefs b ON b.inv=a.inv JOIN tasks t ON t.id=a.task
               WHERE b.closed=0 AND b.due<=? AND a.state='ADMITTED' AND t.revision=a.rev AND t.state='ACTIVE'
@@ -28,14 +39,15 @@ class Driver:
             self.executor.delivery(due)
             return True
         for state, action in (
+            ("REJECTED", self.executor.rejected),
             ("ADMITTED", self.executor.read),
             ("VERIFY", self.executor.verify),
             ("FROZEN", self.executor.send),
         ):
             row = db.execute(
                 """SELECT a.* FROM attempts a JOIN tasks t ON t.id=a.task
-                 WHERE a.state=? AND a.rev=t.revision AND t.state='ACTIVE' ORDER BY a.rowid LIMIT 1""",
-                (state,),
+                 WHERE a.state=? AND a.rev=t.revision AND t.state='ACTIVE' AND (a.state!='ADMITTED' OR COALESCE((SELECT due FROM read_schedule WHERE inv=a.inv),0)<=?) ORDER BY a.rowid LIMIT 1""",
+                (state, self.executor.clock.now().t),
             ).fetchone()
             if row:
                 try:

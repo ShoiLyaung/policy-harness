@@ -1,0 +1,152 @@
+"""Read authoritative ledgers after uncertain delivery. Retry advice never enters these decisions."""
+
+import json
+import sqlite3
+from typing import Protocol
+
+from .contracts.operations import Correlation, Valid
+from .model import Wire, stamp
+from .runtime import Clock, is_fresh
+from .s1.client import CoreExecutionClient
+from .store import Store
+
+
+class PriorGrantPolicy(Protocol):
+    def __call__(self, inv: Wire, snapshot: Wire) -> bool: ...
+
+
+def absence_proven(
+    inv: Wire, lookup: Wire, clock: Clock, excludes: PriorGrantPolicy
+) -> bool:
+    domain = inv["issued_at"]["clock_domain"]
+    checked, deadline, covered, issued = (
+        clock.bounds(stamp(v), domain)
+        for v in (
+            lookup["checked_at"],
+            inv["start_deadline"],
+            lookup["ledger_covered_from"],
+            inv["issued_at"],
+        )
+    )
+    if checked is None or deadline is None or covered is None or issued is None:
+        return False
+    evidence = lookup["core_evidence"]
+    if (
+        checked.lower < deadline.upper
+        or covered.upper > issued.lower
+        or evidence.get("body_ref") != inv["body_ref"]
+        or evidence.get("boot_fenced", True)
+        or not is_fresh(stamp(lookup["checked_at"]), 250_000_000, clock)
+        or not is_fresh(stamp(evidence["captured_at"]), 250_000_000, clock)
+    ):
+        return False
+    resources = {r["resource_id"]: r for r in evidence["resources"]}
+    for binding in inv["bindings"]:
+        row = resources.get(binding["resource_id"])
+        if (
+            not row
+            or row["active_claims"]
+            or row["dependent_execution_ids"]
+            or row["protection_ids"]
+            or row["stable"] != "TRUE"
+        ):
+            return False
+    return excludes(inv, evidence)
+
+
+class Reconciler:
+    def __init__(
+        self,
+        store: Store,
+        client: CoreExecutionClient,
+        clock: Clock,
+        prior_grants: PriorGrantPolicy | None = None,
+    ) -> None:
+        self.store, self.client, self.clock = store, client, clock
+        self.prior_grants = prior_grants
+
+    def defer(self, inv: str) -> None:
+        self.store.db.execute(
+            "INSERT OR REPLACE INTO read_schedule VALUES(?,?)",
+            (inv, self.clock.now().t + 10_000_000),
+        )
+
+    def lookup(self, row: sqlite3.Row) -> None:
+        inv = json.loads(row["invocation"])
+        identity = row["inv"]
+        reply = self.client.lookup(
+            identity,
+            body_id=inv["body_ref"]["body_id"],
+            resource_ids=tuple(b["resource_id"] for b in inv["bindings"]),
+            expected=Correlation(execution_id=row["execution"], **inv["body_ref"]),
+        )
+        closed = (
+            isinstance(reply, Valid)
+            and reply.value["status"] == "ABSENT"
+            and self.prior_grants is not None
+            and absence_proven(inv, dict(reply.value), self.clock, self.prior_grants)
+        )
+        with self.store.transaction():
+            if not isinstance(reply, Valid):
+                self.defer(identity)
+                return
+            doc = reply.value
+            self.store.apply_lookup(identity, reply)
+            self.store.event(row["task"], "lookup_read", dict(doc))
+            if doc["status"] in ("PENDING", "ABSENT"):
+                if closed:
+                    self.store.db.execute(
+                        "UPDATE attempts SET state='ABSENCE_PROVEN' WHERE inv=?",
+                        (identity,),
+                    )
+                    self.store.db.execute(
+                        "UPDATE tasks SET state='REOBSERVE' WHERE id=? AND revision=? AND state='ACTIVE'",
+                        (row["task"], row["rev"]),
+                    )
+                else:
+                    self.defer(identity)
+
+    def cancel_step(self) -> bool:
+        db = self.store.db
+        row = db.execute(
+            """SELECT c.*,a.execution,a.invocation,a.task FROM cancel_intents c
+            JOIN attempts a ON a.inv=c.inv WHERE a.execution IS NOT NULL AND c.state!='DONE' AND c.due<=?
+            ORDER BY c.rowid LIMIT 1""",
+            (self.clock.now().t,),
+        ).fetchone()
+        if row is None:
+            return False
+        inv = json.loads(row["invocation"])
+        expected = Correlation(invocation_id=row["inv"], **inv["body_ref"])
+        eid = row["execution"]
+        if row["state"] == "QUEUED":
+            payload = {
+                "protocol_version": "1.0.0",
+                "execution_id": eid,
+                "idempotency_key": row["key"],
+            }
+            with self.store.transaction():
+                db.execute(
+                    "UPDATE cancel_intents SET state='READ' WHERE key=?", (row["key"],)
+                )
+            reply = self.client.cancel(eid, payload, key=row["key"], expected=expected)
+        else:
+            reply = self.client.execution(eid, expected=expected)
+        with self.store.transaction():
+            state, due = "READ", self.clock.now().t + 10_000_000
+            suppressed = row["suppressed"]
+            if isinstance(reply, Valid):
+                self.store.apply_execution(row["inv"], reply)
+                doc = reply.value
+                self.store.event(row["task"], "cancel_read", dict(doc))
+                if doc["cancel"]["state"] == "NONE" and not suppressed:
+                    state = "QUEUED"
+                elif "result" in doc and doc["cancel"]["state"] != "NONE":
+                    state = "DONE"
+            elif row["state"] == "QUEUED":
+                suppressed = int(reply.advice.suppress_resend)
+            db.execute(
+                "UPDATE cancel_intents SET state=?,due=?,suppressed=? WHERE key=?",
+                (state, due, suppressed, row["key"]),
+            )
+        return True

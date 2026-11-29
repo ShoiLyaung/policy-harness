@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from collections.abc import Callable
 
 from .briefs import BriefScheduler
 from .canonical import jcs_bytes
@@ -8,6 +9,7 @@ from .contracts.operations import Correlation, Valid
 from .evidence import historical_join
 from .model import Blocked, Wire, stamp, timestamp
 from .plan import PlanGraph, PlanNode
+from .reconcile import Reconciler
 from .resolver import Resolver
 from .runtime import Clock, definitely_before
 from .s1.client import CoreExecutionClient
@@ -28,6 +30,43 @@ class Executor:
         self.store, self.client, self.resolver = store, client, resolver
         self.briefs, self.world, self.clock = briefs, world, clock
         self.verifier = Verifier(clock)
+        self.reconciler = Reconciler(store, client, clock)
+        self.crash: Callable[[str], None] = lambda point: None
+
+    def rejected(self, row: sqlite3.Row) -> None:
+        task = self.store.task(row["task"])
+        with self.store.transaction():
+            identity = self.store.new("verify")
+            doc = {
+                "protocol_version": "1.0.0",
+                "verification_id": identity,
+                "task_id": task["id"],
+                "goal_revision": row["rev"],
+                "subject_ref": {"kind": "INVOCATION", "id": row["inv"]},
+                "evaluated_at": timestamp(self.clock),
+                "verifier_ref": {"id": "core", "version": "1"},
+                "checks": {
+                    "accepted": "FALSE",
+                    "terminated": "UNKNOWN",
+                    "effect_holds": "UNKNOWN",
+                    "intent_satisfied": "UNKNOWN",
+                },
+                "predicates": [],
+                "verdict": "FAILED",
+            }
+            self.resolver.registry.contracts.validate(
+                "./schemas/verification.schema.json", doc
+            )
+            self.store.db.execute(
+                "INSERT INTO verifications VALUES(?,?,?,?,?)",
+                (identity, task["id"], row["rev"], row["inv"], jcs_bytes(doc)),
+            )
+            self.store.event(task["id"], "verification", doc)
+            self.store.db.execute(
+                "UPDATE tasks SET state='FAILED' WHERE id=? AND revision=? AND state='ACTIVE'",
+                (task["id"], row["rev"]),
+            )
+        self.delivery(row, "END")
 
     def tokens(self, task: Wire) -> dict[str, str]:
         tokens: dict[str, str] = {}
@@ -103,6 +142,9 @@ class Executor:
                 {"invocation": inv, "brief_id": brief["brief_id"]},
             )
 
+            self.crash("before_freeze_commit")
+        self.crash("after_freeze_commit")
+
     def block(self, task: Wire, gap: Wire) -> None:
         with self.store.transaction():
             self.store.db.execute(
@@ -115,6 +157,7 @@ class Executor:
         task = self.store.task(row["task"])
         inv = json.loads(row["invocation"])
         self.briefs.sink.push(row["brief"])
+        self.crash("after_brief")
         with self.store.transaction():
             self.store.event(task["id"], "brief_sent", {"invocation_id": row["inv"]})
         task = self.store.task(row["task"])
@@ -131,6 +174,17 @@ class Executor:
             raise Blocked(
                 "BLOCKED", "frozen binding, epoch, or deadline no longer current"
             )
+        resources = {b["resource_id"] for b in inv["bindings"]}
+        for other in self.store.db.execute(
+            """SELECT invocation FROM attempts WHERE inv!=? AND state IN
+                   ('CREATE_POSSIBLY_SENT','UNKNOWN','PENDING','ADMITTED','VERIFY')""",
+            (row["inv"],),
+        ):
+            previous = json.loads(other[0])
+            if previous["body_ref"] == inv["body_ref"] and resources.intersection(
+                b["resource_id"] for b in previous["bindings"]
+            ):
+                raise Blocked("NEED_EVIDENCE", "overlapping unresolved attempt")
         with self.store.transaction():
             if not self.store.db.execute(
                 """UPDATE attempts SET state='CREATE_POSSIBLY_SENT' WHERE inv=? AND state='FROZEN'
@@ -139,9 +193,11 @@ class Executor:
             ).rowcount:
                 return
             self.store.event(task["id"], "create_send", {"invocation_id": row["inv"]})
+        self.crash("after_send_intent")
         reply = self.client.create(row["invocation"], key=row["key"])
         with self.store.transaction():
             if isinstance(reply, Valid):
+                self.crash("before_admission_commit")
                 self.store.apply_admission(row["inv"], reply)
             else:
                 self.store.db.execute(
@@ -218,6 +274,8 @@ class Executor:
             expected=Correlation(invocation_id=row["inv"], **inv["body_ref"]),
         )
         if not isinstance(reply, Valid):
+            with self.store.transaction():
+                self.reconciler.defer(row["inv"])
             return
         with self.store.transaction():
             self.store.apply_execution(row["inv"], reply)
@@ -228,7 +286,11 @@ class Executor:
                 )
 
         if "result" in reply.value:
+            self.crash("after_terminal_commit")
             self.delivery(row, "END")
+        else:
+            with self.store.transaction():
+                self.reconciler.defer(row["inv"])
 
     def verify(self, row: sqlite3.Row) -> None:
         task = self.store.task(row["task"])

@@ -59,6 +59,11 @@ class CoreAPI:
                     "UPDATE tasks SET state='CANCEL_REGISTERED' WHERE id=? AND state NOT IN ('SUCCESS','FAILED')",
                     (task_id,),
                 )
+                for attempt in self.store.db.execute(
+                    "SELECT inv FROM attempts WHERE task=? AND state NOT IN ('FROZEN','CLOSED','REJECTED','ABSENCE_PROVEN')",
+                    (task_id,),
+                ):
+                    self.store.enqueue_cancel(attempt[0], client_request_id)
                 self.store.event(task_id, "cancel_registered", {})
         return "REGISTERED"
 

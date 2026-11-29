@@ -8,7 +8,7 @@ from ..canonical import jcs_bytes
 from ..contracts.operations import Valid
 from ..model import Wire
 from ..runtime import IdSource
-from ..s1.client import AdmissionRecord, Execution
+from ..s1.client import AdmissionRecord, Execution, InvocationLookup
 from .schema import DDL
 
 
@@ -61,8 +61,32 @@ class Store:
             raise ValueError("uncorrelated admission")
         record = reply.value
         self.db.execute(
+            "INSERT INTO admission_reads(inv,operation,payload) VALUES(?,?,?)",
+            (inv, reply.op, reply.raw),
+        )
+        self.db.execute(
             "UPDATE attempts SET state=?,execution=? WHERE inv=?",
             (record["status"], record.get("execution_id"), inv),
+        )
+
+    def apply_lookup(self, inv: str, reply: Valid[InvocationLookup]) -> None:
+        doc = reply.value
+        if reply.op != "lookupInvocation" or doc["invocation_id"] != inv:
+            raise ValueError("uncorrelated lookup")
+        self.db.execute(
+            "INSERT INTO admission_reads(inv,operation,payload) VALUES(?,?,?)",
+            (inv, reply.op, reply.raw),
+        )
+        if doc["status"] != "ABSENT":
+            self.db.execute(
+                "UPDATE attempts SET state=?, execution=COALESCE(execution,?) WHERE inv=?",
+                (doc["status"], doc.get("execution_id"), inv),
+            )
+
+    def enqueue_cancel(self, inv: str, cause: str) -> None:
+        self.db.execute(
+            "INSERT OR IGNORE INTO cancel_intents(key,inv,cause,state) VALUES(?,?,?,'QUEUED')",
+            (self.new("cancel"), inv, cause),
         )
 
     def apply_execution(self, inv: str, reply: Valid[Execution]) -> None:
@@ -72,6 +96,19 @@ class Store:
             or doc["invocation_id"] != inv
         ):
             raise ValueError("uncorrelated execution")
+        attempt = self.db.execute(
+            "SELECT execution,latest FROM attempts WHERE inv=?", (inv,)
+        ).fetchone()
+        if attempt is None or attempt["execution"] != doc["execution_id"]:
+            raise ValueError("execution handle does not match frozen mapping")
+        if attempt["latest"]:
+            previous = json.loads(attempt["latest"])
+            if (
+                previous.get("result") is not None
+                and doc["revision"] >= previous["revision"]
+                and doc.get("result") != previous["result"]
+            ):
+                raise ValueError("terminal result cannot change")
         ledger = jcs_bytes({k: v for k, v in doc.items() if k != "core_evidence"})
         key = (doc["execution_id"], doc["revision"])
         self.db.execute(

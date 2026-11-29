@@ -15,15 +15,54 @@ class FakeS1:
         self.cards = {c["schema_digest"]: c for c in cards}
         self.admissions, self.executions, self.payloads = {}, {}, {}
         self.activations = 0
+        self.create_keys = {}
+        self.cancel_keys = {}
+        self.next_status = "ADMITTED"
+        self.auto_finish = True
+        self.faults = []
+        self.calls = []
+        self.covered_from = {"t": 0, "clock_domain": self.s0.clock.now().clock_domain}
+
+    def inject(self, op, when, status):
+        self.faults.append((op, when, status))
+
+    def fault(self, status):
+        if status == "malformed":
+            return RawReply(200, "application/json", b"{")
+        if status == "mismatch":
+            return response(
+                {
+                    "protocol_version": "1.0.0",
+                    "invocation_id": "other",
+                    "status": "PENDING",
+                }
+            )
+        return RawReply(
+            status, "application/problem+json", b'{"reason_code":"ledger/rejected"}'
+        )
 
     def exchange(self, req):
+        self.calls.append(req.op)
+        inject = (
+            self.faults.pop(0) if self.faults and self.faults[0][0] == req.op else None
+        )
+        if inject and inject[1] == "before":
+            return self.fault(inject[2])
+        reply = self.process(req)
+        return self.fault(inject[2]) if inject else reply
+
+    def process(self, req):
         now = timestamp(self.s0.clock)
         if req.op == "createExecution":
             inv = json.loads(req.body)
             identity = inv["invocation_id"]
             self.trace.append(("CREATE", identity))
+            key = inv["idempotency_key"]
+            if key in self.create_keys and self.create_keys[key] != inv:
+                return self.fault(409)
             if identity in self.admissions:
-                assert self.payloads[identity] == inv
+                if self.payloads[identity] != inv:
+                    return self.fault(409)
                 return response(self.admissions[identity])
             eid = "exec." + identity
             record = {
@@ -32,8 +71,16 @@ class FakeS1:
                 "execution_id": eid,
                 "status": "ADMITTED",
             }
+            self.create_keys[key] = inv
+            if self.next_status != "ADMITTED":
+                del record["execution_id"]
+                record["status"] = self.next_status
+                if self.next_status == "REJECTED":
+                    record["reason_code"] = "admission/rejected"
             self.admissions[identity] = record
             self.payloads[identity] = inv
+            if record["status"] != "ADMITTED":
+                return response(record)
             self.s0.reserve(inv, eid)
             self.activations += 1
             self.executions[eid] = {
@@ -51,9 +98,46 @@ class FakeS1:
                 "core_evidence": self.s0.evidence(),
             }
             return response(record)
+        if req.op == "lookupInvocation":
+            identity = req.path["invocation_id"]
+            return response(
+                {
+                    **self.admissions.get(
+                        identity,
+                        {
+                            "protocol_version": "1.0.0",
+                            "invocation_id": identity,
+                            "status": "ABSENT",
+                        },
+                    ),
+                    "checked_at": now,
+                    "ledger_covered_from": self.covered_from,
+                    "core_evidence": self.s0.evidence(),
+                }
+            )
+        if req.op == "cancelExecution":
+            request = json.loads(req.body)
+            key = request["idempotency_key"]
+            if key in self.cancel_keys and self.cancel_keys[key] != request:
+                return self.fault(409)
+            self.cancel_keys[key] = request
+            doc = self.executions[req.path["id"]]
+            if doc["cancel"]["state"] == "NONE":
+                doc["revision"] += 1
+                doc["updated_at"] = now
+                if "result" in doc:
+                    doc["cancel"] = {"state": "TOO_LATE", "requested_at": now}
+                else:
+                    doc["state"] = "STOPPING"
+                    doc["cancel"] = {
+                        "state": "ACCEPTED",
+                        "requested_at": now,
+                        "accepted_at": now,
+                    }
+            return response(doc)
         if req.op == "getExecution":
             doc = self.executions[req.path["id"]]
-            if doc["state"] == "RUNNING":
+            if self.auto_finish and doc["state"] in ("RUNNING", "STOPPING"):
                 self.finish(doc)
             return response(doc)
         raise AssertionError(req.op)
@@ -62,22 +146,26 @@ class FakeS1:
         inv = self.payloads[doc["invocation_id"]]
         eid = doc["execution_id"]
         now = timestamp(self.s0.clock)
-        self.world.apply(inv)
+        canceled = doc["state"] == "STOPPING"
+        if not canceled:
+            self.world.apply(inv)
         record, dispositions = self.s0.settle(
             inv, eid, self.cards[inv["capability_ref"]["schema_digest"]]
         )
         doc.update(
-            state="SUCCEEDED",
-            revision=3,
+            state="CANCELED" if canceled else "SUCCEEDED",
+            revision=doc["revision"] + 1,
             updated_at=now,
             terminal_at=now,
             core_evidence=self.s0.evidence(),
         )
+        if canceled:
+            doc["cancel"].update(state="COMPLETED", completed_at=now)
         doc["result"] = {
             "protocol_version": "1.0.0",
             "execution_id": eid,
             "body_ref": inv["body_ref"],
-            "terminal_state": "SUCCEEDED",
+            "terminal_state": doc["state"],
             "reason_code": "execution/completed",
             "completed_at": now,
             "acquired_resources": [r["resource_id"] for r in dispositions],
