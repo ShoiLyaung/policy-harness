@@ -18,6 +18,14 @@ class SimulatedCrash(Exception):
 def restart(r):
     r.store.db.close()
     r.store = Store(r.path, IdSource(1))
+    from policy_harness.s1.client import CoreExecutionClient
+
+    r.client = CoreExecutionClient(
+        r.client.operations,
+        r.client.transport,
+        r.client.policy,
+        freeze_mutation=r.store.freeze_mutation,
+    )
     r.executor = Executor(
         r.store, r.client, r.executor.resolver, r.executor.briefs, r.world, r.clock
     )
@@ -159,3 +167,66 @@ def test_control_outbox_replays_identical_bytes(rig, cut):
     assert (
         audit["kind"] == "control_superseded" and audit["data"]["operation"] == "REVOKE"
     )
+
+
+@pytest.mark.parametrize("boundary", ["before_queue", "after_commit"])
+def test_invalid_live_block_and_revoke_are_atomic(rig, monkeypatch, boundary):
+    r = rig
+    frozen(r)
+    r.driver.step()
+    r.provider.auto_finish = False
+    r.s0.epoch += 1
+    queue = r.store.queue_control
+
+    def cut_queue(inv, op):
+        if op == "REVOKE":
+            raise SimulatedCrash
+        queue(inv, op)
+
+    def cut_commit(point):
+        if point == "after_invalid_live_commit":
+            raise SimulatedCrash
+
+    if boundary == "before_queue":
+        monkeypatch.setattr(r.store, "queue_control", cut_queue)
+    else:
+        r.executor.crash = cut_commit
+    with pytest.raises(SimulatedCrash):
+        r.driver.step()
+    assert r.store.task(r.task)["state"] == (
+        "ACTIVE" if boundary == "before_queue" else "BLOCKED"
+    )
+    restart(r)
+    r.driver.run_until_idle()
+    assert r.store.task(r.task)["state"] == "BLOCKED"
+    assert r.monitor.messages[-1].get("operation") == "REVOKE"
+
+
+def test_known_deadline_no_send_retires_reservation(rig):
+    r = rig
+    a = frozen(r)
+
+    def delay(point):
+        if point == "after_send_intent":
+            r.clock.advance(1_000_000_000)
+
+    r.executor.crash = delay
+    r.driver.run_until_idle()
+    assert r.store.task(r.task)["state"] == "BLOCKED"
+    assert (
+        r.store.db.execute(
+            "SELECT state FROM attempts WHERE inv=?", (a["inv"],)
+        ).fetchone()[0]
+        == "WITHDRAWN"
+    )
+    assert (
+        "createExecution" not in r.provider.calls
+        and "lookupInvocation" not in r.provider.calls
+    )
+    assert any(
+        e["kind"] == "withdrawn_unsent"
+        for e in r.api.stream_task_events("user", r.task)
+    )
+    restart(r)
+    r.driver.run_until_idle()
+    assert "lookupInvocation" not in r.provider.calls

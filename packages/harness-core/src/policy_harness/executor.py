@@ -33,7 +33,6 @@ class Executor:
         self.store, self.client, self.resolver = store, client, resolver
         self.briefs, self.world, self.clock = briefs, world, clock
         self.authority: dict[str, Ed25519PublicKey] = {}
-        self.client.freeze_mutation = store.freeze_mutation
         self.drain_inbox: Callable[[], bool] | None = None
         self.verifier = Verifier(clock)
         self.reconciler = Reconciler(store, client, clock)
@@ -193,69 +192,39 @@ class Executor:
 
     def block(self, task: Wire, gap: Wire) -> None:
         with self.store.transaction():
-            self.store.db.execute(
-                "UPDATE tasks SET state='BLOCKED',gap=? WHERE id=? AND revision=? AND state='ACTIVE'",
-                (jcs_bytes(gap), task["id"], task["revision"]),
-            )
-            self.store.event(task["id"], "dispatch_denied", gap)
+            self._block_in_transaction(task["id"], task["revision"], gap)
+
+    def _block_in_transaction(self, task_id: str, revision: int, gap: Wire) -> None:
+        self.store.db.execute(
+            "UPDATE tasks SET state='BLOCKED',gap=? WHERE id=? AND revision=? AND state='ACTIVE'",
+            (jcs_bytes(gap), task_id, revision),
+        )
+        self.store.event(task_id, "dispatch_denied", gap)
 
     def send(self, row: sqlite3.Row) -> None:
-        task = self.store.task(row["task"])
-        inv = json.loads(row["invocation"])
-        if self.store.db.execute(
-            "SELECT 1 FROM inbox WHERE task=? AND kind='event' AND processed=0",
-            (row["task"],),
-        ).fetchone():
+        try:
+            if not self._prepare_send(row):
+                return
+        except Blocked as exc:
+            # Only this pre-transport scope may conclude that no create was sent.
+            with self.store.transaction():
+                if self.store.db.execute(
+                    """UPDATE attempts SET state='WITHDRAWN' WHERE inv=?
+                              AND state IN ('FROZEN','CREATE_POSSIBLY_SENT')""",
+                    (row["inv"],),
+                ).rowcount:
+                    self._block_in_transaction(
+                        row["task"],
+                        row["rev"],
+                        {"status": exc.gap.status, "reason": exc.gap.reason},
+                    )
+                    self.store.event(
+                        row["task"],
+                        "withdrawn_unsent",
+                        {"invocation_id": row["inv"], "reason": exc.gap.reason},
+                    )
+                    self.store.queue_control(row["inv"], "REVOKE")
             return
-        self.check_fences(inv)
-        lease = self.delivery(row)
-        if lease is None:
-            return
-        self.crash("after_brief")
-        with self.store.transaction():
-            self.store.event(task["id"], "brief_sent", {"invocation_id": row["inv"]})
-        task = self.store.task(row["task"])
-        if task["state"] != "ACTIVE" or task["revision"] != row["rev"]:
-            return
-        self._validate_send(row, inv, task)
-        with self.store.transaction():
-            if self.store.db.execute(
-                "SELECT 1 FROM baseline_holds WHERE body=?",
-                (inv["body_ref"]["body_id"],),
-            ).fetchone():
-                return
-            if not self.store.db.execute(
-                """UPDATE attempts SET state='CREATE_POSSIBLY_SENT' WHERE inv=? AND state='FROZEN'
-                AND EXISTS(SELECT 1 FROM tasks WHERE id=attempts.task AND revision=attempts.rev AND state='ACTIVE')
-                AND NOT EXISTS(SELECT 1 FROM inbox WHERE task=attempts.task AND kind='event' AND processed=0)""",
-                (row["inv"],),
-            ).rowcount:
-                return
-            self.store.event(task["id"], "create_send", {"invocation_id": row["inv"]})
-        self.crash("after_send_intent")
-        if not definitely_before(self.clock.now(), stamp(lease), self.clock):
-            lease = self.delivery(row)
-            if lease is None:
-                return
-            task = self.store.task(row["task"])
-            if (
-                task["state"] != "ACTIVE"
-                or task["revision"] != row["rev"]
-                or self.store.db.execute(
-                    """SELECT 1 FROM baseline_holds WHERE body=? UNION ALL
-                   SELECT 1 FROM inbox WHERE task=? AND kind='event' AND processed=0""",
-                    (inv["body_ref"]["body_id"], row["task"]),
-                ).fetchone()
-            ):
-                return
-            self.check_fences(inv)
-            self._validate_send(row, inv, task)
-            if not definitely_before(self.clock.now(), stamp(lease), self.clock):
-                raise Blocked("NEED_EVIDENCE", "brief lease elapsed during handoff")
-        if not definitely_before(
-            self.clock.now(), stamp(inv["start_deadline"]), self.clock
-        ):
-            raise Blocked("BLOCKED", "start deadline elapsed during handoff")
         reply = self.client.create(row["invocation"], key=row["key"])
         with self.store.transaction():
             if isinstance(reply, Valid):
@@ -266,8 +235,67 @@ class Executor:
                     "UPDATE attempts SET state='UNKNOWN' WHERE inv=?", (row["inv"],)
                 )
                 self.store.event(
-                    task["id"], "uncertain_create", {"invocation_id": row["inv"]}
+                    row["task"], "uncertain_create", {"invocation_id": row["inv"]}
                 )
+
+    def _prepare_send(self, row: sqlite3.Row) -> bool:
+        task = self.store.task(row["task"])
+        inv = json.loads(row["invocation"])
+        if self.store.db.execute(
+            "SELECT 1 FROM inbox WHERE task=? AND kind='event' AND processed=0",
+            (row["task"],),
+        ).fetchone():
+            return False
+        self.check_fences(inv)
+        lease = self.delivery(row)
+        if lease is None:
+            return False
+        self.crash("after_brief")
+        with self.store.transaction():
+            self.store.event(task["id"], "brief_sent", {"invocation_id": row["inv"]})
+        task = self.store.task(row["task"])
+        if task["state"] != "ACTIVE" or task["revision"] != row["rev"]:
+            raise Blocked("BLOCKED", "send fenced during brief delivery")
+        self._validate_send(row, inv, task)
+        with self.store.transaction():
+            if self.store.db.execute(
+                "SELECT 1 FROM baseline_holds WHERE body=?",
+                (inv["body_ref"]["body_id"],),
+            ).fetchone():
+                return False
+            if not self.store.db.execute(
+                """UPDATE attempts SET state='CREATE_POSSIBLY_SENT' WHERE inv=? AND state='FROZEN'
+                AND EXISTS(SELECT 1 FROM tasks WHERE id=attempts.task AND revision=attempts.rev AND state='ACTIVE')
+                AND NOT EXISTS(SELECT 1 FROM inbox WHERE task=attempts.task AND kind='event' AND processed=0)""",
+                (row["inv"],),
+            ).rowcount:
+                return False
+            self.store.event(task["id"], "create_send", {"invocation_id": row["inv"]})
+        self.crash("after_send_intent")
+        if not definitely_before(self.clock.now(), stamp(lease), self.clock):
+            lease = self.delivery(row)
+            if lease is None:
+                raise Blocked("BLOCKED", "send retired before transport handoff")
+            task = self.store.task(row["task"])
+            if (
+                task["state"] != "ACTIVE"
+                or task["revision"] != row["rev"]
+                or self.store.db.execute(
+                    """SELECT 1 FROM baseline_holds WHERE body=? UNION ALL
+                   SELECT 1 FROM inbox WHERE task=? AND kind='event' AND processed=0""",
+                    (inv["body_ref"]["body_id"], row["task"]),
+                ).fetchone()
+            ):
+                raise Blocked("BLOCKED", "send retired before transport handoff")
+            self.check_fences(inv)
+            self._validate_send(row, inv, task)
+            if not definitely_before(self.clock.now(), stamp(lease), self.clock):
+                raise Blocked("NEED_EVIDENCE", "brief lease elapsed during handoff")
+        if not definitely_before(
+            self.clock.now(), stamp(inv["start_deadline"]), self.clock
+        ):
+            raise Blocked("BLOCKED", "start deadline elapsed during handoff")
+        return True
 
     def _validate_send(self, row: sqlite3.Row, inv: Wire, task: Wire) -> None:
         graph = PlanGraph.decode(task["graph"])
@@ -332,14 +360,9 @@ class Executor:
                     )
                 concurrent_writer = True
         if concurrent_writer:
-            scope = {(rid, access) for rid, access in concurrent if access != "OBSERVE"}
             for combo in ctx.body["compatible_combinations"]:
-                approved = {
-                    (b["resource_id"], b["access"])
-                    for b in combo["bindings"]
-                    if b["access"] != "OBSERVE"
-                }
-                if scope != approved:
+                approved = {(b["resource_id"], b["access"]) for b in combo["bindings"]}
+                if concurrent != approved:
                     continue
                 predicates = [
                     sha256_digest(
@@ -576,50 +599,49 @@ class Executor:
             with self.store.transaction():
                 self.reconciler.defer(row["inv"])
             return
+        doc = reply.value
+        terminal = "result" in doc
+        view = doc["core_evidence"]
+        invalid = not terminal and (
+            view.get("availability") != "AVAILABLE"
+            or view["boot_fenced"]
+            or not is_fresh(
+                stamp(view["captured_at"]), self.resolver.max_age_ns, self.clock
+            )
+            or len({r["resource_id"] for r in view["resources"]})
+            != len(view["resources"])
+            or not {b["resource_id"] for b in inv["bindings"]}.issubset(
+                r["resource_id"] for r in view["resources"]
+            )
+            or view["protection_epoch"] != inv["safety"]["expected_protection_epoch"]
+        )
         with self.store.transaction():
             self.store.apply_execution(row["inv"], reply)
             self.store.db.execute(
                 "DELETE FROM pending_execution_reads WHERE inv=?", (row["inv"],)
             )
-            self.store.event(row["task"], "execution_read", dict(reply.value))
-            if "result" in reply.value:
+            self.store.event(row["task"], "execution_read", dict(doc))
+            if terminal:
                 self.store.db.execute(
                     "UPDATE attempts SET state='VERIFY' WHERE inv=?", (row["inv"],)
                 )
-
-        if "result" not in reply.value:
-            view = reply.value["core_evidence"]
-            if (
-                view.get("availability") != "AVAILABLE"
-                or view["boot_fenced"]
-                or not is_fresh(
-                    stamp(view["captured_at"]), self.resolver.max_age_ns, self.clock
-                )
-                or len({r["resource_id"] for r in view["resources"]})
-                != len(view["resources"])
-                or not {b["resource_id"] for b in inv["bindings"]}.issubset(
-                    r["resource_id"] for r in view["resources"]
-                )
-                or view["protection_epoch"]
-                != inv["safety"]["expected_protection_epoch"]
-            ):
-                self.block(
-                    self.store.task(row["task"]),
+                self.store.queue_control(row["inv"], "END")
+            elif invalid:
+                self._block_in_transaction(
+                    row["task"],
+                    row["rev"],
                     {
                         "status": "NEED_EVIDENCE",
                         "reason": "body epoch or availability changed",
                     },
                 )
-                with self.store.transaction():
-                    self.store.queue_control(row["inv"], "REVOKE")
-                return
-        if "result" in reply.value:
-            self.crash("after_terminal_commit")
-            with self.store.transaction():
-                self.store.queue_control(row["inv"], "END")
-        else:
-            with self.store.transaction():
+                self.store.queue_control(row["inv"], "REVOKE")
+            else:
                 self.reconciler.defer(row["inv"])
+        if terminal:
+            self.crash("after_terminal_commit")
+        elif invalid:
+            self.crash("after_invalid_live_commit")
 
     def verify(self, row: sqlite3.Row) -> None:
         task = self.store.task(row["task"])

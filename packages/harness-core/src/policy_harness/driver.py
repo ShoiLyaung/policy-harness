@@ -23,27 +23,11 @@ class Driver:
                 (SELECT 1 FROM tasks t WHERE t.id=attempts.task AND t.state='ACTIVE' AND t.revision=attempts.rev)""")
             self.store.db.execute("""INSERT OR IGNORE INTO brief_controls SELECT a.inv,'END' FROM attempts a
                  JOIN briefs b ON b.inv=a.inv WHERE b.closed=0 AND a.state IN ('VERIFY','CLOSED')""")
+        self._retry_served = False
         self.pending: dict[tuple[str, int], Future[PlanGraph]] = {}
 
     def step(self) -> bool:
         db = self.store.db
-        if self.executor.drain_inbox and self.executor.drain_inbox():
-            return True
-        if self._reconcile_step(retry=False):
-            return True
-        if self._deadline_step():
-            return True
-        due = db.execute(
-            """SELECT a.* FROM attempts a JOIN briefs b ON b.inv=a.inv JOIN tasks t ON t.id=a.task
-              WHERE b.closed=0 AND NOT EXISTS(SELECT 1 FROM control_outbox WHERE delivered=0) AND NOT EXISTS(SELECT 1 FROM pending_execution_reads p WHERE p.inv=a.inv) AND b.due<=? AND a.state='ADMITTED' AND t.revision=a.rev AND t.state='ACTIVE'
-              ORDER BY b.due LIMIT 1""",
-            (self.executor.clock.now().t,),
-        ).fetchone()
-        if due:
-            self.executor.delivery(due)
-            return True
-        if self._reconcile_step(retry=True):
-            return True
         pending = db.execute(
             "SELECT message_id,payload FROM control_outbox WHERE delivered=0 ORDER BY rowid LIMIT 1"
         ).fetchone()
@@ -56,6 +40,38 @@ class Driver:
         if control:
             self.executor.delivery(control, control["operation"])
             return True
+        if self.executor.drain_inbox and self.executor.drain_inbox():
+            return True
+        if self._reconcile_step(retry=False):
+            return True
+        if self._deadline_step():
+            return True
+        if self._retry_served:
+            # A retry consumes this lane's quantum. Fresh isolation and ledger
+            # work still run first, then give ready lower lanes one turn.
+            self._retry_served = False
+            if self._lower_step():
+                return True
+        if self._timer_step():
+            self._retry_served = True
+            return True
+        return self._lower_step()
+
+    def _timer_step(self) -> bool:
+        db = self.store.db
+        due = db.execute(
+            """SELECT a.* FROM attempts a JOIN briefs b ON b.inv=a.inv JOIN tasks t ON t.id=a.task
+              WHERE b.closed=0 AND NOT EXISTS(SELECT 1 FROM control_outbox WHERE delivered=0) AND NOT EXISTS(SELECT 1 FROM pending_execution_reads p WHERE p.inv=a.inv) AND b.due<=? AND a.state='ADMITTED' AND t.revision=a.rev AND t.state='ACTIVE'
+              ORDER BY b.due LIMIT 1""",
+            (self.executor.clock.now().t,),
+        ).fetchone()
+        if due:
+            self.executor.delivery(due)
+            return True
+        return self._reconcile_step(retry=True)
+
+    def _lower_step(self) -> bool:
+        db = self.store.db
         if self.executor.reconciler.cancel_step("QUEUED") or self._attempt_step(
             "FROZEN", self.executor.send
         ):

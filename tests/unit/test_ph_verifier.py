@@ -1,3 +1,6 @@
+import pytest
+
+
 def test_verifier_occlusion_supersedes(rig):
     r = rig
     r.world.occluded = True
@@ -54,3 +57,28 @@ def test_accepted_cancel_and_stale_verification(rig):
         r.store.db.execute("UPDATE tasks SET revision=2")
     r.executor.verify(row)
     assert r.api.stream_task_events("user", r.task)[-1]["kind"] == "stale_verification"
+
+
+@pytest.mark.parametrize("unrelated", ["predicate", "source", "ref"])
+def test_unrelated_counterevidence_is_unknown(rig, monkeypatch, unrelated):
+    from dataclasses import replace
+
+    r = rig
+    observe = r.world.observe
+
+    def unrelated_false(task, predicate):
+        return replace(
+            observe(task, predicate),
+            truth="FALSE",
+            **{unrelated: "other" if unrelated == "predicate" else ""},
+        )
+
+    monkeypatch.setattr(r.world, "observe", unrelated_false)
+    r.driver.run_until_idle()
+    task = r.api.query_task("user", r.task)
+    assert task["state"] == "UNKNOWN"
+    doc = task["verifications"][-1]
+    assert (
+        doc["checks"]["effect_holds"] == doc["checks"]["intent_satisfied"] == "UNKNOWN"
+    )
+    assert doc["predicates"][0]["evidence_refs"] == []

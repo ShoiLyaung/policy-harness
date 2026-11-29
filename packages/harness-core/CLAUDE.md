@@ -29,7 +29,7 @@ python -m mypy packages/harness-core/src
 PH_REQUIRE_SCENARIOS=1 python -m pytest -rs
 ```
 
-用 `ContractRegistry.load()` 装载 v1，再向 `CoreExecutionClient` 注入 `Operations(registry)` 和实现 `S1Transport` 的端口。显式契约路径优先，其次是 `PH_CONTRACTS_DIR`，最后从包文件向上查找源码仓。
+用 `ContractRegistry.load()` 装载 v1，再向 `CoreExecutionClient` 注入 `Operations(registry)`、实现 `S1Transport` 的端口，以及必填的持久化守卫 `freeze_mutation=store.freeze_mutation`。显式契约路径优先，其次是 `PH_CONTRACTS_DIR`，最后从包文件向上查找源码仓。
 根 `.gitignore` 已预留 `/configs/local.json`（本地配置）和 `/outputs/`（运行产物）。
 
 ## 进程内 Core API 与 S1 客户端

@@ -52,6 +52,7 @@ def test_outbox_conflicting_scope_stays_fenced(rig_factory):
     [
         ("LA", "3", False, "BLOCKED"),
         ("LA", "3", True, "SUCCESS"),
+        pytest.param("LA", "3", "wrong_observer", "BLOCKED", id="wrong-observer"),
         ("RA", "4", True, "BLOCKED"),
     ],
 )
@@ -96,6 +97,7 @@ def test_concurrent_body_compatibility(
                         ("RA", "DRIVE"),
                         ("LA", "DRIVE"),
                         ("L", "MAINTAINED"),
+                        ("RH" if compatible == "wrong_observer" else "E", "OBSERVE"),
                     )
                 ],
             }

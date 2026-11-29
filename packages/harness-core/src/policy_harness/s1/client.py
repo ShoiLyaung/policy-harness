@@ -76,15 +76,18 @@ class CoreExecutionClient:
         operations: Operations,
         transport: S1Transport,
         policy: ErrorPolicy | None = None,
+        *,
+        freeze_mutation: Callable[[PreparedRequest], PreparedRequest],
     ) -> None:
         self.operations = operations
         self.transport = transport
-        self.freeze_mutation: Callable[[PreparedRequest], PreparedRequest] | None = None
+        if not callable(freeze_mutation):
+            raise TypeError("durable mutation guard required")
+        self._freeze_mutation = freeze_mutation
         self.policy = ErrorPolicy() if policy is None else policy
 
     def _exchange(self, request: PreparedRequest) -> Valid[Any] | UncertainTransport:
-        if self.freeze_mutation is not None:
-            request = self.freeze_mutation(request)
+        request = self._freeze_mutation(request)
         try:
             raw = self.transport.exchange(request)
         except TransportIOError:

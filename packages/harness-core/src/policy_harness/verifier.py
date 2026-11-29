@@ -22,10 +22,10 @@ class Verifier:
             else "UNKNOWN"
         )
 
-    def effect_holds(
+    def applicable(
         self, task: Wire, predicate: str, observation: Observation | None
-    ) -> Truth:
-        if (
+    ) -> bool:
+        return not (
             observation is None
             or observation.revision != task["revision"]
             or observation.target != task["intent"]["target"]
@@ -33,18 +33,19 @@ class Verifier:
             or not observation.source
             or observation.predicate != predicate
             or not is_fresh(observation.captured, self.max_age_ns, self.clock)
-        ):
+        )
+
+    def effect_holds(
+        self, task: Wire, predicate: str, observation: Observation | None
+    ) -> Truth:
+        if observation is None or not self.applicable(task, predicate, observation):
             return "UNKNOWN"
         return observation.truth
 
-    def intent_satisfied(self, task: Wire, observation: Observation | None) -> Truth:
-        if (
-            observation is None
-            or observation.revision != task["revision"]
-            or observation.target != task["intent"]["target"]
-            or observation.truth == "UNKNOWN"
-            or not is_fresh(observation.captured, self.max_age_ns, self.clock)
-        ):
+    def intent_satisfied(
+        self, task: Wire, predicate: str, observation: Observation | None
+    ) -> Truth:
+        if observation is None or not self.applicable(task, predicate, observation):
             return "UNKNOWN"
         return observation.truth
 
@@ -62,7 +63,7 @@ class Verifier:
             "accepted": self.accepted(execution),
             "terminated": self.terminated(execution, joined),
             "effect_holds": self.effect_holds(task, predicate, observation),
-            "intent_satisfied": self.intent_satisfied(task, observation),
+            "intent_satisfied": self.intent_satisfied(task, predicate, observation),
         }
         verdict = (
             "FAILED"

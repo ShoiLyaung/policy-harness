@@ -161,3 +161,46 @@ def test_driver_discards_stale_ticket(rig, change):
     assert (
         r.api.stream_task_events("user", r.task)[-1]["kind"] == "stale_plan_discarded"
     )
+
+
+def test_controls_and_cancel_progress_during_slow_lookup_retries(rig, monkeypatch):
+    from policy_harness.s1.port import TransportIOError
+
+    r = rig
+    r.provider.auto_finish = False
+    for key in ("first", "second"):
+        if key == "second":
+            r.api.submit_task("user", key, r.intent)
+        r.provider.inject("createExecution", "before", 503)
+        r.driver.run_until_idle()
+    assert (
+        r.store.db.execute(
+            "SELECT COUNT(*) FROM attempts WHERE state='UNKNOWN'"
+        ).fetchone()[0]
+        == 2
+    )
+    task = r.api.submit_task("user", "third", r.intent).task_id
+    r.driver.run_until_idle()
+    a = r.store.db.execute("SELECT * FROM attempts WHERE task=?", (task,)).fetchone()
+    r.api.cancel_task("user", task, "stop")
+    r.store.queue_control(a["inv"], "REVOKE")
+    exchange = r.provider.exchange
+    failures = []
+
+    def slow(request):
+        if request.op == "lookupInvocation":
+            failures.append(request)
+            r.clock.advance(11_000_000)
+            raise TransportIOError("ledger unavailable")
+        return exchange(request)
+
+    monkeypatch.setattr(r.provider, "exchange", slow)
+    r.clock.advance(11_000_000)
+    for step in range(1, 5):
+        assert r.driver.step()
+        if step == 1:
+            assert r.monitor.messages[-1].get("operation") == "REVOKE"
+        if r.provider.executions[a["execution"]]["cancel"]["state"] == "ACCEPTED":
+            break
+    assert step <= 4 and failures
+    assert r.provider.executions[a["execution"]]["cancel"]["state"] == "ACCEPTED"

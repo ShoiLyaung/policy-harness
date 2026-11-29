@@ -132,7 +132,9 @@ def rig_factory(contracts, tmp_path, example):
         )
         path = tmp_path / f"store-{count}.sqlite"
         store = Store(path, IdSource(1))
-        client = CoreExecutionClient(Operations(bundle), provider)
+        client = CoreExecutionClient(
+            Operations(bundle), provider, freeze_mutation=store.freeze_mutation
+        )
         executor = Executor(
             store,
             client,
@@ -208,3 +210,19 @@ def attach_inbox():
         return r.inbox
 
     return attach
+
+
+@pytest.fixture
+def guarded_client(tmp_path):
+    from policy_harness.s1.client import CoreExecutionClient
+    from policy_harness.store import Store
+
+    store = Store(tmp_path / "client.sqlite", IdSource(1))
+
+    def make(operations, transport, policy=None):
+        return CoreExecutionClient(
+            operations, transport, policy, freeze_mutation=store.freeze_mutation
+        )
+
+    yield make
+    store.db.close()
