@@ -82,3 +82,68 @@ def test_cancel_withdraws_frozen_and_checks_identity(rig):
     r.api.cancel_task("user", r.task, "key")
     assert r.store.db.execute("SELECT state FROM attempts").fetchone()[0] == "WITHDRAWN"
     assert not r.store.db.execute("SELECT 1 FROM cancel_intents").fetchone()
+
+
+def test_presend_cancel_reaches_terminal_after_control(rig):
+    from .test_ph_reconcile import frozen
+
+    r = rig
+    frozen(r)
+    r.api.cancel_task("user", r.task, "stop")
+    r.driver.run_until_idle()
+    assert r.store.task(r.task)["state"] == "CANCEL_SETTLED"
+    assert r.monitor.messages[-1]["operation"] == "REVOKE"
+    assert r.provider.calls == []
+
+
+def test_lost_cancel_before_provider_reports_not_applied(rig):
+    from policy_harness.contracts.operations import Advice, ErrorPolicy
+
+    from .test_ph_reconcile import frozen
+
+    r = rig
+    a = frozen(r)
+    r.driver.step()
+    r.api.cancel_task("user", r.task, "stop")
+    r.provider.inject("cancelExecution", "before", 503)
+    r.client.policy = ErrorPolicy({("cancelExecution", 503): Advice(True, True)})
+    r.driver.run_until_idle()
+    assert not r.provider.cancel_keys
+    r.clock.advance(11_000_000)
+    r.driver.run_until_idle()
+    doc = r.provider.executions["exec." + a["inv"]]
+    assert doc["state"] == "SUCCEEDED" and doc["cancel"]["state"] == "NONE"
+    assert r.store.task(r.task)["state"] == "CANCEL_NOT_APPLIED"
+    assert (
+        r.store.db.execute("SELECT state FROM cancel_intents").fetchone()[0]
+        == "NOT_APPLIED"
+    )
+    assert r.provider.calls.count("cancelExecution") == 1
+    assert any(
+        e["kind"] == "cancel_not_applied"
+        and e["data"]["execution_state"] == "SUCCEEDED"
+        for e in r.api.stream_task_events("user", r.task)
+    )
+
+
+def test_reopen_repairs_previously_misclassified_terminal_cancel(rig):
+    from .test_ph_crash_matrix import restart
+    from .test_ph_reconcile import frozen
+
+    r = rig
+    frozen(r)
+    r.driver.step()
+    r.api.cancel_task("user", r.task, "stop")
+    r.provider.inject("cancelExecution", "before", 503)
+    r.driver.run_until_idle()
+    r.clock.advance(11_000_000)
+    r.driver.run_until_idle()
+    # Preserve the validated terminal GET, reproducing the old projections.
+    with r.store.transaction():
+        r.store.db.execute("UPDATE cancel_intents SET state='DONE'")
+        r.store.db.execute("UPDATE tasks SET state='CANCEL_SETTLED'")
+    restart(r)
+    assert r.store.task(r.task)["state"] == "CANCEL_NOT_APPLIED"
+    count = len(r.api.stream_task_events("user", r.task))
+    restart(r)
+    assert len(r.api.stream_task_events("user", r.task)) == count

@@ -106,6 +106,12 @@ class Reconciler:
                     "DELETE FROM read_schedule WHERE inv=?", (identity,)
                 )
             self.store.event(row["task"], "lookup_read", dict(doc))
+            if doc["status"] == "REJECTED":
+                self.store.queue_control(identity, "END")
+                self.store.db.execute(
+                    "UPDATE cancel_intents SET state='NO_EXECUTION' WHERE inv=? AND state IN ('QUEUED','READ')",
+                    (identity,),
+                )
             if doc["status"] in ("PENDING", "ABSENT"):
                 if closed:
                     self.store.db.execute(
@@ -113,6 +119,15 @@ class Reconciler:
                         (identity,),
                     )
                     self.store.queue_control(identity, "END")
+                    self.store.db.execute(
+                        "UPDATE cancel_intents SET state='NO_EXECUTION' WHERE inv=? AND state IN ('QUEUED','READ')",
+                        (identity,),
+                    )
+                    self.store.db.execute(
+                        """UPDATE nodes SET state='REOBSERVE' WHERE task=? AND rev=? AND node=? AND state='ACTIVE'
+                           AND EXISTS (SELECT 1 FROM tasks WHERE id=? AND revision=? AND state IN ('ACTIVE','REOBSERVE'))""",
+                        (row["task"], row["rev"], row["node"], row["task"], row["rev"]),
+                    )
                     self.store.db.execute(
                         "UPDATE tasks SET state='REOBSERVE' WHERE id=? AND revision=? AND state='ACTIVE'",
                         (row["task"], row["rev"]),
@@ -126,7 +141,7 @@ class Reconciler:
         db = self.store.db
         row = db.execute(
             """SELECT c.*,a.execution,a.invocation,a.task FROM cancel_intents c
-            JOIN attempts a ON a.inv=c.inv WHERE a.execution IS NOT NULL AND c.state!='DONE' AND c.due<=? AND (? IS NULL OR c.state=?) AND (? IS NULL OR (c.due>0)=?)
+            JOIN attempts a ON a.inv=c.inv WHERE a.execution IS NOT NULL AND c.state IN ('QUEUED','READ') AND c.due<=? AND (? IS NULL OR c.state=?) AND (? IS NULL OR (c.due>0)=?)
             ORDER BY c.rowid LIMIT 1""",
             (self.clock.now().t, lane, lane, retry, retry),
         ).fetchone()
@@ -156,7 +171,19 @@ class Reconciler:
                 doc = reply.value
                 self.store.event(row["task"], "cancel_read", dict(doc))
                 if "result" in doc:
-                    state = "DONE"
+                    not_applied = doc["cancel"]["state"] in ("NONE", "TOO_LATE")
+                    state = "NOT_APPLIED" if not_applied else "DONE"
+                    if not_applied:
+                        self.store.event(
+                            row["task"],
+                            "cancel_not_applied",
+                            {
+                                "invocation_id": row["inv"],
+                                "execution_id": eid,
+                                "execution_state": doc["state"],
+                                "cancel_state": doc["cancel"]["state"],
+                            },
+                        )
                     db.execute(
                         "UPDATE attempts SET state='CANCEL_SETTLING' WHERE inv=? AND state NOT IN ('RECONCILED','CLOSED')",
                         (row["inv"],),

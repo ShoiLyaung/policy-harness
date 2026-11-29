@@ -59,9 +59,30 @@ class Verifier:
         subject: Wire,
         identity: str,
     ) -> Wire:
+        return self.build_verification(
+            task,
+            predicate,
+            observation,
+            subject,
+            identity,
+            accepted=self.accepted(execution),
+            terminated=self.terminated(execution, joined),
+        )
+
+    def build_verification(
+        self,
+        task: Wire,
+        predicate: str,
+        observation: Observation | None,
+        subject: Wire,
+        identity: str,
+        *,
+        accepted: Truth,
+        terminated: Truth,
+    ) -> Wire:
         checks = {
-            "accepted": self.accepted(execution),
-            "terminated": self.terminated(execution, joined),
+            "accepted": accepted,
+            "terminated": terminated,
             "effect_holds": self.effect_holds(task, predicate, observation),
             "intent_satisfied": self.intent_satisfied(task, predicate, observation),
         }

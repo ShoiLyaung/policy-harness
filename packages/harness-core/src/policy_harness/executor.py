@@ -223,6 +223,10 @@ class Executor:
                         "withdrawn_unsent",
                         {"invocation_id": row["inv"], "reason": exc.gap.reason},
                     )
+                    self.store.db.execute(
+                        "UPDATE cancel_intents SET state='NO_EXECUTION' WHERE inv=? AND state IN ('QUEUED','READ')",
+                        (row["inv"],),
+                    )
                     self.store.queue_control(row["inv"], "REVOKE")
             return
         reply = self.client.create(row["invocation"], key=row["key"])
@@ -465,6 +469,7 @@ class Executor:
                     "INSERT INTO control_outbox(inv,message_id,operation,payload) VALUES(?,?,?,?)",
                     (row["inv"], msg["message_id"], operation, payload),
                 )
+                self.store.complete_ready_cancel(row["task"])
         if operation:
             self.crash("control_persisted")
             self.push_control(msg["message_id"], payload)
@@ -573,14 +578,11 @@ class Executor:
                     "UPDATE attempts SET state='RECONCILED' WHERE inv=?", (row["inv"],)
                 )
                 self.store.event(
-                    row["task"], "cancel_settled", {"invocation_id": row["inv"]}
+                    row["task"],
+                    "execution_settled",
+                    {"invocation_id": row["inv"], "execution_id": row["execution"]},
                 )
-                self.store.db.execute(
-                    """UPDATE tasks SET state='CANCEL_SETTLED' WHERE id=? AND state='CANCEL_REGISTERED'
-                    AND NOT EXISTS(SELECT 1 FROM attempts WHERE task=? AND state NOT IN
-                     ('WITHDRAWN','RECONCILED','CLOSED','REJECTED','ABSENCE_PROVEN'))""",
-                    (row["task"], row["task"]),
-                )
+                self.store.complete_ready_cancel(row["task"])
             else:
                 if ready is False:
                     self.store.db.execute(
@@ -643,6 +645,33 @@ class Executor:
         elif invalid:
             self.crash("after_invalid_live_commit")
 
+    def record_verification(self, doc: Wire) -> None:
+        task_id, revision, subject = (
+            doc["task_id"],
+            doc["goal_revision"],
+            doc["subject_ref"]["id"],
+        )
+        previous = self.store.db.execute(
+            """SELECT id FROM verifications WHERE task=? AND rev=? AND subject=? ORDER BY rowid DESC LIMIT 1""",
+            (task_id, revision, subject),
+        ).fetchone()
+        if previous:
+            doc["supersedes"] = previous[0]
+        self.resolver.registry.contracts.validate(
+            "./schemas/verification.schema.json", doc
+        )
+        self.store.db.execute(
+            "INSERT INTO verifications VALUES(?,?,?,?,?)",
+            (
+                doc["verification_id"],
+                task_id,
+                revision,
+                subject,
+                jcs_bytes(doc),
+            ),
+        )
+        self.store.event(task_id, "verification", doc)
+
     def verify(self, row: sqlite3.Row) -> None:
         task = self.store.task(row["task"])
         if task["revision"] != row["rev"]:
@@ -693,26 +722,7 @@ class Executor:
                     subject,
                     self.store.new("verify"),
                 )
-                previous = self.store.db.execute(
-                    """SELECT id FROM verifications WHERE task=? AND rev=? AND subject=? ORDER BY rowid DESC LIMIT 1""",
-                    (task["id"], row["rev"], subject["id"]),
-                ).fetchone()
-                if previous:
-                    doc["supersedes"] = previous[0]
-                self.resolver.registry.contracts.validate(
-                    "./schemas/verification.schema.json", doc
-                )
-                self.store.db.execute(
-                    "INSERT INTO verifications VALUES(?,?,?,?,?)",
-                    (
-                        doc["verification_id"],
-                        task["id"],
-                        row["rev"],
-                        subject["id"],
-                        jcs_bytes(doc),
-                    ),
-                )
-                self.store.event(task["id"], "verification", doc)
+                self.record_verification(doc)
                 if doc["verdict"] != "SUCCESS":
                     self.store.db.execute(
                         "UPDATE tasks SET state=? WHERE id=?",

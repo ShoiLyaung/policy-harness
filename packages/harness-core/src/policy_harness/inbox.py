@@ -60,6 +60,8 @@ class InterruptIngestor:
             "FAILED",
             "CANCEL_REGISTERED",
             "CANCEL_SETTLED",
+            "CANCEL_NOT_APPLIED",
+            "CANCEL_PARTIALLY_APPLIED",
         ):
             return
         self.store.db.execute(
@@ -211,7 +213,7 @@ class InterruptIngestor:
             else:
                 if not self.store.db.execute(
                     """UPDATE tasks SET state='REEVALUATE' WHERE id=? AND state NOT IN
-                    ('SUCCESS','FAILED','CANCEL_REGISTERED','CANCEL_SETTLED','FENCED') AND NOT EXISTS
+                    ('SUCCESS','FAILED','CANCEL_REGISTERED','CANCEL_SETTLED','CANCEL_NOT_APPLIED','CANCEL_PARTIALLY_APPLIED','FENCED') AND NOT EXISTS
                     (SELECT 1 FROM task_fences f WHERE f.task=tasks.id AND f.rev=tasks.revision)""",
                     (task_id,),
                 ).rowcount:
@@ -397,7 +399,7 @@ class InterruptIngestor:
                 return False
         if db.execute(
             """SELECT 1 FROM cancel_intents c JOIN attempts a ON a.inv=c.inv
-              WHERE a.task=? AND a.rev=? AND c.state!='DONE' AND a.state NOT IN ('ABSENCE_PROVEN','REJECTED')""",
+              WHERE a.task=? AND a.rev=? AND c.state IN ('QUEUED','READ') AND a.state NOT IN ('ABSENCE_PROVEN','REJECTED')""",
             (task_id, cp["rev"]),
         ).fetchone():
             return False

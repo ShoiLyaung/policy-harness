@@ -6,8 +6,8 @@ from dataclasses import asdict
 
 from .canonical import jcs_bytes
 from .executor import Executor
-from .model import Blocked, stamp
-from .plan import PlanGraph, Planner
+from .model import Blocked, Wire, stamp
+from .plan import PlanGraph, Planner, PlanNode
 from .runtime import definitely_before
 
 
@@ -23,6 +23,27 @@ class Driver:
                 (SELECT 1 FROM tasks t WHERE t.id=attempts.task AND t.state='ACTIVE' AND t.revision=attempts.rev)""")
             self.store.db.execute("""INSERT OR IGNORE INTO brief_controls SELECT a.inv,'END' FROM attempts a
                  JOIN briefs b ON b.inv=a.inv WHERE b.closed=0 AND a.state IN ('VERIFY','CLOSED')""")
+            self.store.db.execute("""INSERT OR IGNORE INTO brief_controls
+                SELECT a.inv,'REVOKE' FROM attempts a JOIN briefs b ON b.inv=a.inv JOIN tasks t ON t.id=a.task
+                WHERE b.closed=0 AND t.state='BLOCKED' AND a.rev=t.revision AND a.state='ADMITTED'""")
+            # A legacy terminal absence could publish SUCCESS without any task
+            # verification. Require a fresh observation; never fabricate the record.
+            self.store.db.execute("""UPDATE nodes AS n SET state='REOBSERVE' WHERE n.state='DONE'
+                AND EXISTS(SELECT 1 FROM tasks t WHERE t.id=n.task AND t.revision=n.rev AND t.state='SUCCESS'
+                   AND json_extract(CAST(t.graph AS TEXT),'$.terminal')=n.node)
+                AND 'ABSENCE_PROVEN'=(SELECT a.state FROM attempts a WHERE a.task=n.task AND a.rev=n.rev
+                   AND a.node=n.node ORDER BY number DESC LIMIT 1)
+                AND NOT EXISTS(SELECT 1 FROM verifications v WHERE v.task=n.task AND v.rev=n.rev AND v.subject=n.task
+                   AND json_extract(CAST(v.doc AS TEXT),'$.subject_ref.kind')='TASK_REVISION'
+                   AND json_extract(CAST(v.doc AS TEXT),'$.verdict')='SUCCESS')""")
+            self.store.db.execute("""UPDATE tasks SET state='REOBSERVE' WHERE state='SUCCESS' AND EXISTS
+                 (SELECT 1 FROM nodes n WHERE n.task=tasks.id AND n.rev=tasks.revision AND n.state='REOBSERVE')""")
+            # Older databases kept this wait only on the task. Rebuild unfinished
+            # per-node waits from the latest attempt and its authoritative proof.
+            self.store.db.execute("""UPDATE nodes AS n SET state='REOBSERVE' WHERE n.state='ACTIVE'
+                AND EXISTS(SELECT 1 FROM tasks t WHERE t.id=n.task AND t.revision=n.rev AND t.state IN ('ACTIVE','REOBSERVE'))
+                AND 'ABSENCE_PROVEN'=(SELECT a.state FROM attempts a WHERE a.task=n.task AND a.rev=n.rev
+                AND a.node=n.node ORDER BY number DESC LIMIT 1)""")
         self._retry_served = False
         self.pending: dict[tuple[str, int], Future[PlanGraph]] = {}
 
@@ -81,6 +102,8 @@ class Driver:
         if self._attempt_step("REJECTED", self.executor.rejected) or self._attempt_step(
             "VERIFY", self.executor.verify
         ):
+            return True
+        if self.store.complete_ready_cancel():
             return True
         for row in db.execute(
             "SELECT id FROM tasks WHERE state IN ('PLANNING','ACTIVE') ORDER BY rowid"
@@ -184,6 +207,13 @@ class Driver:
                         },
                     )
 
+                return True
+            if "REOBSERVE" in states.values() and "ACTIVE" not in states.values():
+                with self.store.transaction():
+                    db.execute(
+                        "UPDATE tasks SET state='REOBSERVE' WHERE id=? AND revision=? AND state='ACTIVE'",
+                        key,
+                    )
                 return True
         return False
 
@@ -316,70 +346,111 @@ class Driver:
 
     def reobserve(self, task_id: str) -> None:
         task = self.store.task(task_id)
-        if task["state"] == "REOBSERVE":
-            row = self.store.db.execute(
-                """SELECT a.node,a.inv,r.payload FROM attempts a JOIN admission_reads r ON r.inv=a.inv
-                       WHERE a.task=? AND a.rev=? AND a.state='ABSENCE_PROVEN' AND r.operation='lookupInvocation'
-                       ORDER BY r.seq DESC LIMIT 1""",
-                (task_id, task["revision"]),
-            ).fetchone()
-            if row is None:
-                return
-            graph = PlanGraph.decode(task["graph"])
-            node = next(n for n in graph.nodes if n.id == row["node"])
-            checked = stamp(json.loads(row["payload"])["checked_at"])
-            report = {}
-            for predicate in dict.fromkeys(
-                [node.predicate]
-                + ([graph.goal_predicate] if node.id == graph.terminal else [])
-            ):
-                obs = self.executor.world.observe(task, predicate)
-                truth = self.executor.verifier.effect_holds(task, predicate, obs)
-                if obs is None or truth == "UNKNOWN":
-                    return
-                a, b = (
-                    self.executor.clock.bounds(t, checked.clock_domain)
-                    for t in (obs.captured, checked)
-                )
-                if a is None or b is None or a.lower < b.upper:
-                    return
-                report[predicate] = {"value": truth, "ref": obs.ref}
-            done = report[node.predicate]["value"] == "TRUE"
-            next_state = "ACTIVE"
-            if done and node.id == graph.terminal:
-                next_state = (
-                    "SUCCESS"
-                    if report[graph.goal_predicate]["value"] == "TRUE"
-                    else "REPLAN_REQUIRED"
-                )
+        if task["state"] == "UNKNOWN":
             with self.store.transaction():
-                if self.store.db.execute(
-                    "UPDATE tasks SET state=? WHERE id=? AND revision=? AND state='REOBSERVE'",
-                    (
-                        next_state,
-                        task_id,
-                        task["revision"],
-                    ),
-                ).rowcount:
-                    self.store.db.execute(
-                        "UPDATE nodes SET state=? WHERE task=? AND rev=? AND node=?",
+                self.store.db.execute(
+                    "UPDATE tasks SET state='ACTIVE' WHERE id=? AND revision=? AND state='UNKNOWN'",
+                    (task_id, task["revision"]),
+                )
+            return
+        if task["state"] not in ("ACTIVE", "REOBSERVE") or task["graph"] is None:
+            return
+        graph = PlanGraph.decode(task["graph"])
+        nodes = {n.id: n for n in graph.nodes}
+        rows = self.store.db.execute(
+            """SELECT a.node,a.inv,(SELECT r.payload FROM admission_reads r
+            WHERE r.inv=a.inv AND r.operation='lookupInvocation' ORDER BY seq DESC LIMIT 1) AS proof
+            FROM nodes n JOIN attempts a ON a.task=n.task AND a.rev=n.rev AND a.node=n.node
+            WHERE a.task=? AND a.rev=? AND n.state='REOBSERVE' AND a.state='ABSENCE_PROVEN'
+            AND NOT EXISTS (SELECT 1 FROM attempts newer WHERE newer.task=a.task AND newer.rev=a.rev
+                           AND newer.node=a.node AND newer.number>a.number)
+            ORDER BY a.node=?,a.rowid""",
+            (task_id, task["revision"], graph.terminal),
+        ).fetchall()
+        for row in rows:
+            self._reobserve_node(task, graph, nodes[row["node"]], row)
+
+    def _reobserve_node(
+        self, task: Wire, graph: PlanGraph, node: PlanNode, row: sqlite3.Row
+    ) -> None:
+        clock = self.executor.clock
+        checked = stamp(json.loads(row["proof"])["checked_at"])
+        terminal = node.id == graph.terminal
+        report = {}
+        observations = {}
+        for predicate in dict.fromkeys(
+            [node.predicate] + ([graph.goal_predicate] if terminal else [])
+        ):
+            obs = self.executor.world.observe(task, predicate)
+            truth = self.executor.verifier.effect_holds(task, predicate, obs)
+            if obs is None or truth == "UNKNOWN":
+                return
+            seen, read = (
+                clock.bounds(t, checked.clock_domain) for t in (obs.captured, checked)
+            )
+            if seen is None or read is None or seen.lower < read.upper:
+                return
+            report[predicate] = {"value": truth, "ref": obs.ref}
+            observations[predicate] = obs
+        db = self.store.db
+        key = (task["id"], task["revision"])
+        done = report[node.predicate]["value"] == "TRUE"
+        with self.store.transaction():
+            current = self.store.task(task["id"])
+            if current["revision"] != task["revision"] or current["state"] not in (
+                "ACTIVE",
+                "REOBSERVE",
+            ):
+                return
+            if not db.execute(
+                "UPDATE nodes SET state=? WHERE task=? AND rev=? AND node=? AND state='REOBSERVE'",
+                ("DONE" if done else "READY", *key, node.id),
+            ).rowcount:
+                return
+            self.store.event(
+                task["id"],
+                "absence_reobserved",
+                {"invocation_id": row["inv"], "node": node.id, "evidence": report},
+            )
+            if terminal and done:
+                # This subject is the accepted task revision. No provider execution
+                # or execution acceptance can be inferred from a proven absence.
+                accepted = db.execute(
+                    "SELECT 1 FROM goal_revisions WHERE task=? AND rev=?", key
+                ).fetchone()
+                unfinished = db.execute(
+                    "SELECT 1 FROM nodes WHERE task=? AND rev=? AND state NOT IN ('DONE','SKIPPED')",
+                    key,
+                ).fetchone()
+                if unfinished:
+                    db.execute(
+                        "UPDATE nodes SET state='REOBSERVE' WHERE task=? AND rev=? AND node=?",
+                        (*key, node.id),
+                    )
+                else:
+                    doc = self.executor.verifier.build_verification(
+                        task,
+                        graph.goal_predicate,
+                        observations[graph.goal_predicate],
+                        {"kind": "TASK_REVISION", "id": task["id"]},
+                        self.store.new("verify"),
+                        accepted="TRUE" if accepted else "UNKNOWN",
+                        terminated="TRUE",
+                    )
+                    self.executor.record_verification(doc)
+                    db.execute(
+                        "UPDATE tasks SET state=? WHERE id=?",
                         (
-                            "DONE" if done else "READY",
-                            task_id,
-                            task["revision"],
-                            node.id,
+                            "SUCCESS"
+                            if doc["verdict"] == "SUCCESS"
+                            else "REPLAN_REQUIRED",
+                            task["id"],
                         ),
                     )
-                    self.store.event(
-                        task_id,
-                        "absence_reobserved",
-                        {"invocation_id": row["inv"], "evidence": report},
-                    )
-            return
-        with self.store.transaction():
-            self.store.db.execute(
-                "UPDATE tasks SET state='ACTIVE' WHERE id=? AND state='UNKNOWN'",
-                (task_id,),
+                    return
+            db.execute(
+                "UPDATE tasks SET state='ACTIVE' WHERE id=? AND revision=? AND state='REOBSERVE'",
+                key,
             )
 
     def run_until_idle(self, max_steps: int = 1000) -> None:

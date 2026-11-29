@@ -107,7 +107,7 @@ class CoreAPI:
                     (principal, "cancel", client_request_id, task_id, task_id),
                 )
                 self.store.db.execute(
-                    "UPDATE tasks SET state='CANCEL_REGISTERED' WHERE id=? AND state NOT IN ('SUCCESS','FAILED','CANCEL_SETTLED')",
+                    "UPDATE tasks SET state='CANCEL_REGISTERED' WHERE id=? AND state NOT IN ('SUCCESS','FAILED','CANCEL_SETTLED','CANCEL_NOT_APPLIED','CANCEL_PARTIALLY_APPLIED')",
                     (task_id,),
                 )
                 for row in self.store.db.execute(
@@ -127,6 +127,12 @@ class CoreAPI:
                         "CREATE_POSSIBLY_SENT",
                     ):
                         self.store.enqueue_cancel(row["inv"], client_request_id)
+                    elif row["state"] in ("WITHDRAWN", "ABSENCE_PROVEN", "REJECTED"):
+                        if self.store.db.execute(
+                            "SELECT 1 FROM briefs WHERE inv=? AND closed=0",
+                            (row["inv"],),
+                        ).fetchone():
+                            self.store.queue_control(row["inv"], "END")
                     elif row["state"] == "VERIFY":
                         self.store.db.execute(
                             "UPDATE attempts SET state='CANCEL_SETTLING' WHERE inv=?",

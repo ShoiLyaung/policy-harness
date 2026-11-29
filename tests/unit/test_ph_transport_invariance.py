@@ -3,6 +3,7 @@
 import json
 import random
 
+import pytest
 from policy_harness.contracts.operations import Advice, ErrorPolicy
 
 from .test_ph_reconcile import frozen
@@ -83,23 +84,33 @@ def test_transport_invariance_exhaustive(rig):
 
 
 def test_transport_invariance_seeded_workflows(rig, monkeypatch):
-    r = rig
-    frozen(r)
-    r.provider.auto_finish = False
-
+    from copy import deepcopy
     from dataclasses import replace
 
+    r = rig
+    graph = r.planner.plans["primary"]
+    r.planner.plans["primary"] = replace(
+        graph, nodes=(replace(graph.nodes[0], capability="sim.move_unloaded"),)
+    )
+    frozen(r)
+    r.executor.authority = {r.s0.source["id"]: r.s0.signer.public_key()}
+    fenced_seeds = set()
     initial = r.clock.now()
     r.executor.reconciler.prior_grants = lambda inv, view: (
         inv["invocation_id"] not in r.s0.prior_grants
     )
 
     # Restore the exact frozen outbox and external ledger for every comparison.
-    def replay(faults, after, policy):
+    def replay(faults, after, policy, stop_fault):
         now = initial
         monkeypatch.setattr(r.clock, "now", lambda: now)
         r.provider.auto_finish = False
+        r.provider.stop_fault = stop_fault
+        r.s0.tokens.clear()
+        r.s0.clearances.clear()
+        r.s0.records.clear()
         r.s0.prior_grants.clear()
+        quarantined = ()
         r.client.policy = policy
         r.provider.admissions.clear()
         r.provider.create_keys.clear()
@@ -165,6 +176,19 @@ def test_transport_invariance_seeded_workflows(rig, monkeypatch):
             r.provider.auto_finish = True
             now = replace(now, t=now.t + 20_000_000)
             r.driver.run_until_idle()
+            quarantined = tuple(
+                map(
+                    tuple,
+                    db.execute(
+                        "SELECT * FROM resource_fences ORDER BY body,resource,cause"
+                    ),
+                )
+            )
+            if stop_fault:
+                assert quarantined and state(r)[0] == "CANCEL_FENCED"
+                r.s0.clear(row["execution"], [f[1] for f in quarantined])
+                now = replace(now, t=now.t + 20_000_000)
+                r.driver.run_until_idle()
         else:
             now = replace(now, t=now.t + 1_000_000_000)
             r.executor.reconciler.lookup(
@@ -193,6 +217,13 @@ def test_transport_invariance_seeded_workflows(rig, monkeypatch):
             task_state,
             attempt_state,
             fences,
+            (
+                r.provider.executions[eid]["state"],
+                deepcopy(r.provider.executions[eid]["result"]),
+            )
+            if eid
+            else None,
+            quarantined,
         )
 
     for seed in range(200):
@@ -211,6 +242,44 @@ def test_transport_invariance_seeded_workflows(rig, monkeypatch):
             )
             for c in codes
         }
-        baseline = replay([], after, ErrorPolicy())
-        assert replay(codes, after, ErrorPolicy()) == baseline, seed
-        assert replay(codes, after, ErrorPolicy(rules)) == baseline, seed
+        stop_fault = after and seed % 3 == 0
+        baseline = replay([], after, ErrorPolicy(), stop_fault)
+        if baseline[-1]:
+            fenced_seeds.add(seed)
+        assert replay(codes, after, ErrorPolicy(), stop_fault) == baseline, (
+            f"status-invariance mismatch seed={seed}"
+        )
+        assert replay(codes, after, ErrorPolicy(rules), stop_fault) == baseline, (
+            f"status-invariance mismatch seed={seed}"
+        )
+
+    assert fenced_seeds, "seeded oracle never compared an actual resource fence"
+
+
+@pytest.mark.parametrize("changed_field", ["state", "result"])
+def test_seeded_oracle_detects_provider_only_divergence(
+    rig, monkeypatch, changed_field
+):
+    """Inject a provider-only discrepancy after Core has finished its reads."""
+    r = rig
+    task = r.store.task
+    corruptions = []
+
+    def corrupt_at_comparison(task_id):
+        snapshot = task(task_id)
+        if snapshot["state"] == "CANCEL_SETTLED" and any(
+            r.client.policy.classify("cancelExecution", s).alert
+            for s in (301, 401, 403, 404, 409, 429, 500, 502, 503, 599)
+        ):
+            for doc in r.provider.executions.values():
+                if changed_field == "result":
+                    doc["result"]["reason_code"] = "execution/diverged"
+                else:
+                    doc["state"] = "DIVERGED"
+                corruptions.append(changed_field)
+        return snapshot
+
+    monkeypatch.setattr(r.store, "task", corrupt_at_comparison)
+    with pytest.raises(AssertionError, match="status-invariance mismatch seed="):
+        test_transport_invariance_seeded_workflows(r, monkeypatch)
+    assert corruptions

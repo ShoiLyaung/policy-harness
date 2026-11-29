@@ -189,3 +189,96 @@ def test_store_preserves_execution_mapping(rig, op):
         r.store.db.execute("SELECT execution FROM attempts").fetchone()[0]
         == "exec." + a["inv"]
     )
+
+
+@pytest.mark.parametrize(
+    "parallel", [False, True], ids=["single-terminal", "parallel-join"]
+)
+def test_each_proven_absence_resolves_and_task_success_is_verified(
+    rig_factory, parallel, monkeypatch
+):
+    from dataclasses import replace
+
+    from policy_harness.plan import PlanGraph, PlanNode
+
+    from .test_ph_crash_matrix import restart
+
+    node = PlanNode(
+        "one",
+        "sim.locate_candidates",
+        "sim/find@1",
+        {"target_id": "cup.red", "destination_id": "shelf"},
+    )
+    nodes = (
+        (
+            node,
+            replace(node, id="two", predicate="sim/second@1"),
+            replace(node, id="join", depends_on=("one", "two")),
+        )
+        if parallel
+        else (node,)
+    )
+    r = rig_factory(lambda _: {"primary": PlanGraph(nodes, nodes[-1].id, "sim/find@1")})
+    r.executor.reconciler.prior_grants = lambda i, v: (
+        i["invocation_id"] not in r.s0.prior_grants
+    )
+    for _ in range(2 if parallel else 1):
+        r.provider.inject("createExecution", "before", 503)
+    r.driver.run_until_idle()
+    r.clock.advance(1_000_000_000)
+    r.driver.run_until_idle()
+    assert r.store.db.execute(
+        "SELECT COUNT(*) FROM attempts WHERE state='ABSENCE_PROVEN'"
+    ).fetchone()[0] == (2 if parallel else 1)
+    restart(r)
+    if parallel:
+        observe = r.world.observe
+        with monkeypatch.context() as held:
+            held.setattr(
+                r.world,
+                "observe",
+                lambda task, p: None if p == "sim/find@1" else observe(task, p),
+            )
+            r.driver.reobserve(r.task)
+        progress = r.api.query_task("user", r.task)["nodes"]
+        assert progress["one"] == "REOBSERVE" and progress["two"] == "DONE"
+        restart(r)
+    r.driver.reobserve(r.task)
+    r.driver.run_until_idle()
+    task = r.api.query_task("user", r.task)
+    assert task["nodes"] == {n.id: "DONE" for n in nodes}
+    assert task["state"] == "SUCCESS"
+    final = [
+        v
+        for v in task["verifications"]
+        if v["subject_ref"] == {"kind": "TASK_REVISION", "id": r.task}
+    ]
+    assert (
+        len(final) == 1
+        and final[0]["verdict"] == "SUCCESS"
+        and final[0]["predicates"][0]["evidence_refs"]
+    )
+    assert r.provider.activations == int(parallel)
+
+
+def test_old_absence_success_requires_fresh_revision_proof(rig):
+    from .test_ph_crash_matrix import restart
+
+    r = rig
+    frozen(r)
+    r.executor.reconciler.prior_grants = lambda *_: True
+    r.provider.inject("createExecution", "before", 503)
+    r.driver.run_until_idle()
+    r.clock.advance(1_000_000_000)
+    r.driver.run_until_idle()
+    with r.store.transaction():
+        r.store.db.execute("UPDATE tasks SET state='SUCCESS'")
+        r.store.db.execute("UPDATE nodes SET state='DONE'")
+    restart(r)
+    assert r.store.task(r.task)["state"] == "REOBSERVE"
+    r.driver.reobserve(r.task)
+    assert (
+        r.api.query_task("user", r.task)["verifications"][-1]["subject_ref"]["kind"]
+        == "TASK_REVISION"
+    )
+    assert r.provider.activations == 0

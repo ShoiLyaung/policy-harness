@@ -226,7 +226,7 @@ class RetryBudgets:
                 )
             return False
         if db.execute(
-            """SELECT 1 FROM cancel_intents WHERE inv=? AND state!='DONE'""",
+            """SELECT 1 FROM cancel_intents WHERE inv=? AND state IN ('QUEUED','READ')""",
             (row["inv"],),
         ).fetchone():
             return False

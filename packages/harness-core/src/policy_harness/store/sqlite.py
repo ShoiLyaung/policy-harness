@@ -1,7 +1,7 @@
 import json
 import sqlite3
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from functools import wraps
 from pathlib import Path
@@ -41,6 +41,7 @@ class Store:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.executescript("BEGIN IMMEDIATE;\n" + DDL + "\nCOMMIT;")
+        self.restore_cancel_outcomes()
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
@@ -90,6 +91,77 @@ class Store:
             SET operation='REVOKE' WHERE excluded.operation='REVOKE'""",
             (inv, operation),
         )
+
+    def _settled_cancel_state(self, task: str) -> tuple[str, list[str]]:
+        outcomes = sorted(
+            r[0]
+            for r in self.db.execute(
+                """SELECT DISTINCT c.state FROM cancel_intents c
+                    JOIN attempts a ON a.inv=c.inv WHERE a.task=?""",
+                (task,),
+            )
+        )
+        if "NOT_APPLIED" in outcomes:
+            return (
+                "CANCEL_PARTIALLY_APPLIED"
+                if "DONE" in outcomes
+                else "CANCEL_NOT_APPLIED"
+            ), outcomes
+        return "CANCEL_SETTLED", outcomes
+
+    def complete_ready_cancel(self, task_id: str | None = None) -> bool:
+        eligible = """SELECT t.id FROM tasks t WHERE t.state='CANCEL_REGISTERED' AND (? IS NULL OR t.id=?) AND NOT EXISTS(
+                  SELECT 1 FROM attempts a JOIN briefs b ON b.inv=a.inv WHERE a.task=t.id AND
+                  (a.state NOT IN ('WITHDRAWN','RECONCILED','CLOSED','REJECTED','ABSENCE_PROVEN') OR b.closed=0))
+                  AND NOT EXISTS(SELECT 1 FROM attempts a JOIN cancel_intents c ON c.inv=a.inv
+                                 WHERE a.task=t.id AND c.state IN ('QUEUED','READ'))
+                  ORDER BY t.rowid LIMIT 1"""
+        scope = (task_id, task_id)
+        if (
+            not self.db.in_transaction
+            and self.db.execute(eligible, scope).fetchone() is None
+        ):
+            return False
+        with nullcontext() if self.db.in_transaction else self.transaction():
+            row = self.db.execute(eligible, scope).fetchone()
+            if row is None:
+                return False
+            task = row[0]
+            state, outcomes = self._settled_cancel_state(task)
+            self.db.execute("UPDATE tasks SET state=? WHERE id=?", (state, task))
+            self.event(task, "cancel_finalized", {"state": state, "outcomes": outcomes})
+        return True
+
+    @_write
+    def restore_cancel_outcomes(self) -> None:
+        # Recover only decisions evidenced by already-validated, persisted terminal reads.
+        rows = self.db.execute("""SELECT c.key,a.task,a.inv,a.execution,a.latest FROM cancel_intents c
+             JOIN attempts a ON a.inv=c.inv WHERE c.state='DONE' AND json_type(CAST(a.latest AS TEXT),'$.result')='object'
+             AND json_extract(CAST(a.latest AS TEXT),'$.cancel.state') IN ('NONE','TOO_LATE')""").fetchall()
+        for r in rows:
+            doc = json.loads(r["latest"])
+            self.db.execute(
+                "UPDATE cancel_intents SET state='NOT_APPLIED' WHERE key=?", (r["key"],)
+            )
+            self.event(
+                r["task"],
+                "cancel_not_applied",
+                {
+                    "invocation_id": r["inv"],
+                    "execution_id": r["execution"],
+                    "execution_state": doc["state"],
+                    "cancel_state": doc["cancel"]["state"],
+                },
+            )
+        for task in {r["task"] for r in rows}:
+            state, outcomes = self._settled_cancel_state(task)
+            if self.db.execute(
+                "UPDATE tasks SET state=? WHERE id=? AND state='CANCEL_SETTLED'",
+                (state, task),
+            ).rowcount:
+                self.event(
+                    task, "cancel_finalized", {"state": state, "outcomes": outcomes}
+                )
 
     def task(self, task_id: str) -> Wire:
         row = self.db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
