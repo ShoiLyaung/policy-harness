@@ -1,0 +1,12 @@
+[tool.pytest.ini_options]
+testpaths = ["tests/contract", "tests/unit"]
+markers = ["invariant(id): identify the protocol invariant exercised by a test"]
+
+[tool.ruff]
+include = ["packages/harness-core/src/**/*.py", "tests/unit/*.py", "tests/unit/*/**/*.py"]
+extend-exclude = ["tests/contract"]
+target-version = "py310"
+
+[tool.mypy]
+files = ["packages/harness-core/src"]
+strict = true
