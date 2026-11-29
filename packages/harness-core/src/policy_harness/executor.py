@@ -432,7 +432,14 @@ class Executor:
                     "DELETE FROM brief_controls WHERE inv=? AND operation=?",
                     (row["inv"], operation),
                 )
-            if state[0]:
+            previous_end = None
+            if state[0] and operation == "REVOKE":
+                previous_end = self.store.db.execute(
+                    """SELECT message_id,payload FROM control_outbox
+                    WHERE inv=? AND delivered=0 AND operation='END'""",
+                    (row["inv"],),
+                ).fetchone()
+            if state[0] and previous_end is None:
                 if operation:
                     self.store.event(
                         row["task"],
@@ -480,7 +487,12 @@ class Executor:
                     operation=operation,
                     message_id=self.store.new("control"),
                     issued_at=now,
-                    command_seq=brief["command_seq"] + 1,
+                    command_seq=(
+                        json.loads(previous_end["payload"])["command_seq"]
+                        if previous_end
+                        else brief["command_seq"]
+                    )
+                    + 1,
                     reason_code="harness/phase_closed",
                 )
                 self.store.db.execute(
@@ -497,10 +509,29 @@ class Executor:
             )
             payload = jcs_bytes(msg)
             if operation:
-                self.store.db.execute(
-                    "INSERT INTO control_outbox(inv,message_id,operation,payload) VALUES(?,?,?,?)",
-                    (row["inv"], msg["message_id"], operation, payload),
-                )
+                if previous_end:
+                    self.store.db.execute(
+                        """UPDATE control_outbox SET message_id=?,operation='REVOKE',payload=?
+                                  WHERE message_id=? AND delivered=0""",
+                        (msg["message_id"], payload, previous_end["message_id"]),
+                    )
+                    self.store.event(
+                        row["task"],
+                        "control_superseded",
+                        {
+                            "invocation_id": row["inv"],
+                            "operation": "END",
+                            "replacement": "REVOKE",
+                            "reason": "interrupt_before_delivery",
+                            "previous_message_id": previous_end["message_id"],
+                            "message_id": msg["message_id"],
+                        },
+                    )
+                else:
+                    self.store.db.execute(
+                        "INSERT INTO control_outbox(inv,message_id,operation,payload) VALUES(?,?,?,?)",
+                        (row["inv"], msg["message_id"], operation, payload),
+                    )
                 self.store.complete_ready_cancel(row["task"])
         if operation:
             self.crash("control_persisted")
@@ -510,6 +541,12 @@ class Executor:
         return dict(msg["valid_until"])
 
     def push_control(self, identity: str, payload: bytes) -> None:
+        if not self.store.db.execute(
+            """SELECT 1 FROM control_outbox o WHERE o.message_id=? AND o.delivered=0
+                     AND NOT EXISTS(SELECT 1 FROM brief_controls c WHERE c.inv=o.inv AND c.operation='REVOKE' AND o.operation='END')""",
+            (identity,),
+        ).fetchone():
+            return
         self.briefs.sink.push(payload)
         self.crash("control_pushed")
         with self.store.transaction():
@@ -621,7 +658,7 @@ class Executor:
                         "UPDATE attempts SET state='CANCEL_FENCED' WHERE inv=?",
                         (row["inv"],),
                     )
-                self.reconciler.defer(row["inv"])
+                self.reconciler.defer(row["inv"], backoff=ready is None)
 
     def read(self, row: sqlite3.Row) -> None:
         inv = json.loads(row["invocation"])
@@ -671,7 +708,7 @@ class Executor:
                 )
                 self.store.queue_control(row["inv"], "REVOKE")
             else:
-                self.reconciler.defer(row["inv"])
+                self.reconciler.defer(row["inv"], backoff=False)
         if terminal:
             self.crash("after_terminal_commit")
         elif invalid:

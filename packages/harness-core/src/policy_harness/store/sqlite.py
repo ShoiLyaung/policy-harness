@@ -41,6 +41,15 @@ class Store:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.executescript("BEGIN IMMEDIATE;\n" + DDL + "\nCOMMIT;")
+        with self.transaction():
+            for table in ("read_schedule", "cancel_intents"):
+                if "backoff" not in {
+                    row["name"]
+                    for row in self.db.execute(f"PRAGMA table_info({table})")
+                }:
+                    self.db.execute(
+                        f"ALTER TABLE {table} ADD COLUMN backoff INTEGER NOT NULL DEFAULT 0"
+                    )
         self.restore_cancel_outcomes()
 
     @contextmanager
@@ -86,6 +95,23 @@ class Store:
 
     @_write
     def queue_control(self, inv: str, operation: str) -> None:
+        if operation == "REVOKE":
+            queued = self.db.execute(
+                """SELECT a.task FROM brief_controls c JOIN attempts a ON a.inv=c.inv
+                         JOIN briefs b ON b.inv=c.inv WHERE c.inv=? AND c.operation='END' AND b.closed=0""",
+                (inv,),
+            ).fetchone()
+            if queued:
+                self.event(
+                    queued["task"],
+                    "control_superseded",
+                    {
+                        "invocation_id": inv,
+                        "operation": "END",
+                        "replacement": "REVOKE",
+                        "reason": "interrupt_before_delivery",
+                    },
+                )
         self.db.execute(
             """INSERT INTO brief_controls VALUES(?,?) ON CONFLICT(inv) DO UPDATE
             SET operation='REVOKE' WHERE excluded.operation='REVOKE'""",
@@ -266,8 +292,11 @@ class Store:
             )
 
     @_write
-    def schedule_read(self, inv: str, due: int) -> None:
-        self.db.execute("INSERT OR REPLACE INTO read_schedule VALUES(?,?)", (inv, due))
+    def schedule_read(self, inv: str, due: int, *, backoff: bool = False) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO read_schedule(inv,due,backoff) VALUES(?,?,?)",
+            (inv, due, int(backoff)),
+        )
 
     @_write
     def enqueue_cancel(self, inv: str, cause: str) -> None:

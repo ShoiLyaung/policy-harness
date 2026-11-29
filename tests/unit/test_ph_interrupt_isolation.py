@@ -204,3 +204,93 @@ def test_controls_and_cancel_progress_during_slow_lookup_retries(rig, monkeypatc
             break
     assert step <= 4 and failures
     assert r.provider.executions[a["execution"]]["cancel"]["state"] == "ACCEPTED"
+
+
+@pytest.mark.parametrize("previous", ["refresh", "ordinary_poll", "failed_retry"])
+def test_fresh_refresh_precedes_ready_planner(rig, previous):
+    r = rig
+    frozen(r)
+    r.provider.auto_finish = False
+    assert r.driver.step() and r.driver.step()
+    if previous == "refresh":
+        r.clock.advance(r.executor.briefs.period_ns)
+        assert r.driver.step()
+    else:
+        for _ in range(2 if previous == "failed_retry" else 1):
+            r.clock.advance(11_000_000)
+            if previous == "failed_retry":
+                r.provider.inject("getExecution", "before", 503)
+            assert r.driver.step()
+    other = r.api.submit_task("user", "planner", r.intent).task_id
+    r.driver.pending[(other, 1)] = r.planner.request(r.store.task(other))
+    r.clock.advance(r.executor.briefs.period_ns)
+    count = len(r.monitor.messages)
+    assert r.driver.step()
+    assert (
+        len(r.monitor.messages) == count + 1
+        and r.monitor.messages[-1]["sent_at"]["t"] == r.clock.now().t
+    )
+    assert r.store.task(other)["graph"] is None
+
+
+@pytest.mark.parametrize("persisted", [False, True], ids=["queued", "outbox"])
+def test_contiguous_interrupt_supersedes_undelivered_end(
+    rig, attach_inbox, example, monkeypatch, persisted
+):
+    from .test_ph_crash_matrix import SimulatedCrash
+
+    r = rig
+    a = frozen(r)
+    r.driver.step()
+    inbox = attach_inbox(r)
+    msg = example("event.user-correction-interrupt")
+    msg["scope"]["task_id"] = r.task
+    msg["detection"]["phase_contexts"][0].update(
+        task_id=r.task, invocation_id=a["inv"], execution_id="exec." + a["inv"]
+    )
+    inbox.subscribe(
+        msg["producer"]["id"],
+        msg["producer"]["boot_id"],
+        msg["producer"]["sequence"] - 1,
+    )
+    r.store.queue_control(a["inv"], "END")
+    if persisted:
+
+        def cut(point):
+            if point == "control_persisted":
+                raise SimulatedCrash
+
+        r.executor.crash = cut
+        with pytest.raises(SimulatedCrash):
+            r.driver.step()
+        r.executor.crash = lambda _: None
+        import json
+
+        old = json.loads(
+            r.store.db.execute(
+                "SELECT payload FROM control_outbox WHERE inv=?", (a["inv"],)
+            ).fetchone()[0]
+        )
+    with monkeypatch.context() as delayed:
+        delayed.setattr(inbox, "_drain", lambda *_: None)
+        inbox.ingest(r.task, msg["producer"]["id"], msg)
+    assert r.driver.step() and r.driver.step()
+    controls = [m["operation"] for m in r.monitor.messages if "operation" in m]
+    assert controls == ["REVOKE"]
+    assert r.store.task(r.task)["state"] == "FENCED"
+    assert any(
+        e["kind"] == "control_superseded"
+        and e["data"].get("operation") == "END"
+        and e["data"].get("replacement") == "REVOKE"
+        for e in r.api.stream_task_events("user", r.task)
+    )
+    if persisted:
+        sent = r.monitor.messages[-1]
+        assert (
+            sent["message_id"] != old["message_id"]
+            and sent["command_seq"] > old["command_seq"]
+        )
+        out = r.store.db.execute(
+            "SELECT payload,delivered FROM control_outbox WHERE inv=?", (a["inv"],)
+        ).fetchone()
+        assert json.loads(out["payload"]) == sent and out["delivered"] == 1

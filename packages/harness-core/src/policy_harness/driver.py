@@ -8,6 +8,7 @@ from .canonical import jcs_bytes
 from .executor import Executor
 from .model import Blocked, Wire, stamp
 from .plan import PlanGraph, Planner, PlanNode
+from .reconcile import ReadLane
 from .runtime import definitely_before
 
 
@@ -19,13 +20,18 @@ class Driver:
         self.store = executor.store
         self.planner = planner
         with self.store.transaction():
+            # Recover a live attempt even when another node blocked the graph.
+            # A task-wide status carries no evidence of this phase's termination.
             self.store.db.execute("""UPDATE attempts SET state='RECOVER' WHERE state='ADMITTED' AND EXISTS
-                (SELECT 1 FROM tasks t WHERE t.id=attempts.task AND t.state='ACTIVE' AND t.revision=attempts.rev)""")
-            self.store.db.execute("""INSERT OR IGNORE INTO brief_controls SELECT a.inv,'END' FROM attempts a
-                 JOIN briefs b ON b.inv=a.inv WHERE b.closed=0 AND a.state IN ('VERIFY','CLOSED')""")
+                (SELECT 1 FROM tasks t JOIN briefs b ON b.inv=attempts.inv WHERE t.id=attempts.task
+                 AND t.state IN ('ACTIVE','BLOCKED') AND t.revision=attempts.rev AND b.closed=0)
+                AND NOT EXISTS(SELECT 1 FROM brief_controls c WHERE c.inv=attempts.inv)""")
+            self.store.db.execute("""DELETE FROM read_schedule WHERE inv IN
+                (SELECT inv FROM attempts WHERE state='RECOVER')""")
             self.store.db.execute("""INSERT OR IGNORE INTO brief_controls
-                SELECT a.inv,'REVOKE' FROM attempts a JOIN briefs b ON b.inv=a.inv JOIN tasks t ON t.id=a.task
-                WHERE b.closed=0 AND t.state='BLOCKED' AND a.rev=t.revision AND a.state='ADMITTED'""")
+                SELECT a.inv,CASE WHEN a.state='WITHDRAWN' THEN 'REVOKE' ELSE 'END' END
+                FROM attempts a JOIN briefs b ON b.inv=a.inv WHERE b.closed=0
+                AND a.state IN ('VERIFY','CLOSED','ABSENCE_PROVEN','REJECTED','WITHDRAWN')""")
             # A legacy terminal absence could publish SUCCESS without any task
             # verification. Require a fresh observation; never fabricate the record.
             self.store.db.execute("""UPDATE nodes AS n SET state='REOBSERVE' WHERE n.state='DONE'
@@ -49,8 +55,12 @@ class Driver:
 
     def step(self) -> bool:
         db = self.store.db
+        if self.executor.drain_inbox and self.executor.drain_inbox():
+            return True
         pending = db.execute(
-            "SELECT message_id,payload FROM control_outbox WHERE delivered=0 ORDER BY rowid LIMIT 1"
+            """SELECT o.message_id,o.payload FROM control_outbox o WHERE o.delivered=0
+               AND NOT EXISTS(SELECT 1 FROM brief_controls c WHERE c.inv=o.inv AND c.operation='REVOKE' AND o.operation='END')
+               ORDER BY o.rowid LIMIT 1"""
         ).fetchone()
         if pending:
             self.executor.push_control(pending["message_id"], pending["payload"])
@@ -61,11 +71,11 @@ class Driver:
         if control:
             self.executor.delivery(control, control["operation"])
             return True
-        if self.executor.drain_inbox and self.executor.drain_inbox():
-            return True
-        if self._reconcile_step(retry=False):
+        if self._reconcile_step(ReadLane.INITIAL):
             return True
         if self._deadline_step():
+            return True
+        if self._refresh_step() or self._reconcile_step(ReadLane.POLL):
             return True
         if self._retry_served:
             # A retry consumes this lane's quantum. Fresh isolation and ledger
@@ -73,23 +83,23 @@ class Driver:
             self._retry_served = False
             if self._lower_step():
                 return True
-        if self._timer_step():
+        if self._reconcile_step(ReadLane.BACKOFF):
             self._retry_served = True
             return True
         return self._lower_step()
 
-    def _timer_step(self) -> bool:
+    def _refresh_step(self) -> bool:
         db = self.store.db
         due = db.execute(
             """SELECT a.* FROM attempts a JOIN briefs b ON b.inv=a.inv JOIN tasks t ON t.id=a.task
-              WHERE b.closed=0 AND NOT EXISTS(SELECT 1 FROM control_outbox WHERE delivered=0) AND NOT EXISTS(SELECT 1 FROM pending_execution_reads p WHERE p.inv=a.inv) AND b.due<=? AND a.state='ADMITTED' AND t.revision=a.rev AND t.state='ACTIVE'
+              WHERE b.closed=0 AND NOT EXISTS(SELECT 1 FROM control_outbox WHERE delivered=0) AND NOT EXISTS(SELECT 1 FROM pending_execution_reads p WHERE p.inv=a.inv) AND b.due<=? AND a.state='ADMITTED' AND t.revision=a.rev AND t.state IN ('ACTIVE','BLOCKED')
               ORDER BY b.due LIMIT 1""",
             (self.executor.clock.now().t,),
         ).fetchone()
         if due:
             self.executor.delivery(due)
             return True
-        return self._reconcile_step(retry=True)
+        return False
 
     def _lower_step(self) -> bool:
         db = self.store.db
@@ -217,38 +227,38 @@ class Driver:
                 return True
         return False
 
-    def _reconcile_step(self, *, retry: bool) -> bool:
+    def _reconcile_step(self, lane: ReadLane) -> bool:
         db = self.store.db
         now = self.executor.clock.now().t
-        if self.executor.reconciler.cancel_step("READ", retry=retry):
+        if self.executor.reconciler.cancel_step("READ", read_lane=lane):
             return True
         settling = db.execute(
             """SELECT a.* FROM attempts a LEFT JOIN read_schedule s ON s.inv=a.inv
-            WHERE a.state IN ('CANCEL_SETTLING','CANCEL_FENCED') AND ((s.due IS NOT NULL)=?) AND COALESCE(s.due,0)<=? ORDER BY a.rowid LIMIT 1""",
-            (retry, now),
+            WHERE a.state IN ('CANCEL_SETTLING','CANCEL_FENCED') AND COALESCE(1+s.backoff,0)=? AND COALESCE(s.due,0)<=? ORDER BY a.rowid LIMIT 1""",
+            (lane, now),
         ).fetchone()
         if settling:
             self.executor.finish_cancel(settling)
             return True
         unknown = db.execute(
             """SELECT a.* FROM attempts a LEFT JOIN read_schedule s ON s.inv=a.inv
-              WHERE a.state IN ('UNKNOWN','PENDING','CREATE_POSSIBLY_SENT','RECOVER') AND ((s.due IS NOT NULL)=?) AND COALESCE(s.due,0)<=?
+              WHERE a.state IN ('UNKNOWN','PENDING','CREATE_POSSIBLY_SENT','RECOVER') AND COALESCE(1+s.backoff,0)=? AND COALESCE(s.due,0)<=?
               ORDER BY a.rowid LIMIT 1""",
-            (retry, now),
+            (lane, now),
         ).fetchone()
         if unknown:
             self.executor.reconciler.lookup(unknown)
             return True
         required = db.execute(
             """SELECT a.* FROM attempts a JOIN pending_execution_reads p ON p.inv=a.inv
-             LEFT JOIN read_schedule s ON s.inv=a.inv WHERE a.state='ADMITTED' AND ((s.due IS NOT NULL)=?) AND COALESCE(s.due,0)<=?
+             LEFT JOIN read_schedule s ON s.inv=a.inv WHERE a.state='ADMITTED' AND COALESCE(1+s.backoff,0)=? AND COALESCE(s.due,0)<=?
              ORDER BY a.rowid LIMIT 1""",
-            (retry, now),
+            (lane, now),
         ).fetchone()
         if required:
             self.executor.read(required)
             return True
-        return self._attempt_step("ADMITTED", self.executor.read, retry=retry)
+        return self._attempt_step("ADMITTED", self.executor.read, read_lane=lane)
 
     def _deadline_step(self) -> bool:
         db = self.store.db
@@ -288,17 +298,24 @@ class Driver:
         return False
 
     def _attempt_step(
-        self, state: str, action: Callable[[sqlite3.Row], None], *, retry: bool = False
+        self,
+        state: str,
+        action: Callable[[sqlite3.Row], None],
+        *,
+        read_lane: ReadLane = ReadLane.INITIAL,
     ) -> bool:
         db = self.store.db
         row = db.execute(
             """SELECT a.* FROM attempts a JOIN tasks t ON t.id=a.task
-             WHERE a.state=? AND a.rev=t.revision AND t.state='ACTIVE'
+             LEFT JOIN read_schedule s ON s.inv=a.inv
+             WHERE a.state=? AND a.rev=t.revision AND (t.state='ACTIVE' OR
+               (t.state='BLOCKED' AND a.state='ADMITTED' AND EXISTS(SELECT 1 FROM briefs b WHERE b.inv=a.inv AND b.closed=0)
+               AND NOT EXISTS(SELECT 1 FROM brief_controls c WHERE c.inv=a.inv)))
              AND (a.state!='FROZEN' OR NOT EXISTS(SELECT 1 FROM inbox i WHERE i.task=a.task AND i.kind='event' AND i.processed=0))
                  AND (a.state!='FROZEN' OR NOT EXISTS(SELECT 1 FROM baseline_holds h WHERE
                   h.body=json_extract(CAST(a.invocation AS TEXT),'$.body_ref.body_id')))
-             AND (a.state!='ADMITTED' OR (EXISTS(SELECT 1 FROM read_schedule WHERE inv=a.inv)=? AND COALESCE((SELECT due FROM read_schedule WHERE inv=a.inv),0)<=?)) ORDER BY a.rowid LIMIT 1""",
-            (state, retry, self.executor.clock.now().t),
+             AND (a.state!='ADMITTED' OR (COALESCE(1+s.backoff,0)=? AND COALESCE(s.due,0)<=?)) ORDER BY a.rowid LIMIT 1""",
+            (state, read_lane, self.executor.clock.now().t),
         ).fetchone()
         if row:
             try:

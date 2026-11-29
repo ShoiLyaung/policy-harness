@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from enum import IntEnum
 from typing import Protocol
 
 from .contracts.operations import Correlation, Valid
@@ -9,6 +10,12 @@ from .model import Wire, stamp
 from .runtime import Clock, is_fresh
 from .s1.client import CoreExecutionClient
 from .store import Store
+
+
+class ReadLane(IntEnum):
+    INITIAL = 0
+    POLL = 1
+    BACKOFF = 2
 
 
 class PriorGrantPolicy(Protocol):
@@ -67,8 +74,8 @@ class Reconciler:
         self.store, self.client, self.clock = store, client, clock
         self.prior_grants = prior_grants
 
-    def defer(self, inv: str) -> None:
-        self.store.schedule_read(inv, self.clock.now().t + 10_000_000)
+    def defer(self, inv: str, *, backoff: bool = True) -> None:
+        self.store.schedule_read(inv, self.clock.now().t + 10_000_000, backoff=backoff)
 
     def lookup(self, row: sqlite3.Row) -> None:
         inv = json.loads(row["invocation"])
@@ -136,14 +143,14 @@ class Reconciler:
                     self.defer(identity)
 
     def cancel_step(
-        self, lane: str | None = None, *, retry: bool | None = None
+        self, lane: str | None = None, *, read_lane: ReadLane | None = None
     ) -> bool:
         db = self.store.db
         row = db.execute(
             """SELECT c.*,a.execution,a.invocation,a.task,a.rev FROM cancel_intents c
-            JOIN attempts a ON a.inv=c.inv WHERE a.execution IS NOT NULL AND c.state IN ('QUEUED','READ') AND c.due<=? AND (? IS NULL OR c.state=?) AND (? IS NULL OR (c.due>0)=?)
+            JOIN attempts a ON a.inv=c.inv WHERE a.execution IS NOT NULL AND c.state IN ('QUEUED','READ') AND c.due<=? AND (? IS NULL OR c.state=?) AND (? IS NULL OR (CASE WHEN c.due=0 THEN 0 ELSE 1+c.backoff END)=?)
             ORDER BY c.rowid LIMIT 1""",
-            (self.clock.now().t, lane, lane, retry, retry),
+            (self.clock.now().t, lane, lane, read_lane, read_lane),
         ).fetchone()
         if row is None:
             return False
@@ -200,7 +207,20 @@ class Reconciler:
             elif row["state"] == "QUEUED":
                 suppressed = int(reply.advice.suppress_resend)
             db.execute(
-                "UPDATE cancel_intents SET state=?,due=?,suppressed=? WHERE key=?",
-                (state, due, suppressed, row["key"]),
+                "UPDATE cancel_intents SET state=?,due=?,suppressed=?,backoff=? WHERE key=?",
+                (
+                    state,
+                    due,
+                    suppressed,
+                    int(
+                        not isinstance(reply, Valid)
+                        or (
+                            state == "READ"
+                            and suppressed
+                            and reply.value["cancel"]["state"] == "NONE"
+                        )
+                    ),
+                    row["key"],
+                ),
             )
         return True

@@ -144,3 +144,87 @@ def test_restart_rejects_unusable_live_evidence(rig, monkeypatch, fault):
     r.driver.run_until_idle()
     assert r.store.task(r.task)["state"] == "BLOCKED"
     assert [x.get("operation") for x in r.monitor.messages] == [None, "REVOKE"]
+
+
+def test_restart_keeps_blocked_tasks_running_sibling_live(rig_factory):
+    from dataclasses import replace
+
+    from policy_harness.plan import PlanGraph, PlanNode
+
+    from .test_ph_crash_matrix import restart
+
+    live = PlanNode(
+        "live",
+        "sim.locate_candidates",
+        "sim/find@1",
+        {"target_id": "cup.red", "destination_id": "shelf"},
+    )
+    bad = replace(live, id="bad", params={})
+    r = rig_factory(lambda _: {"primary": PlanGraph((live, bad), "bad", "sim/find@1")})
+    r.provider.auto_finish = False
+    r.driver.run_until_idle()
+    assert r.store.task(r.task)["state"] == "BLOCKED"
+    a = r.store.db.execute("SELECT * FROM attempts WHERE node='live'").fetchone()
+    assert r.provider.executions[a["execution"]]["state"] == "RUNNING"
+    restart(r)
+    r.clock.advance(r.executor.briefs.period_ns)
+    start = len(r.provider.calls)
+    r.driver.run_until_idle()
+    assert not any(
+        m.get("operation") == "REVOKE" and m["phase"]["invocation_id"] == a["inv"]
+        for m in r.monitor.messages
+    )
+    assert r.provider.calls[start : start + 2] == ["lookupInvocation", "getExecution"]
+    assert "cancelExecution" not in r.provider.calls
+    assert r.monitor.messages[-1]["phase"]["execution_id"] == a["execution"]
+    assert r.monitor.messages[-1]["sent_at"]["t"] == r.clock.now().t
+    assert r.store.task(r.task)["state"] == "BLOCKED"
+    # Once recovery is over, ordinary polling and refreshing must continue too.
+    boundary = len(r.provider.calls)
+    r.clock.advance(r.executor.briefs.period_ns)
+    r.driver.run_until_idle()
+    assert r.provider.calls[boundary:] == ["getExecution"]
+    assert r.monitor.messages[-1]["phase"]["invocation_id"] == a["inv"]
+    assert r.monitor.messages[-1]["sent_at"]["t"] == r.clock.now().t
+
+
+def test_restart_delivers_only_withdrawn_siblings_control(rig_factory):
+    from dataclasses import replace
+
+    from policy_harness.plan import PlanGraph, PlanNode
+
+    from .test_ph_crash_matrix import restart
+    from .test_ph_reconcile import frozen
+
+    live = PlanNode(
+        "live",
+        "sim.locate_candidates",
+        "sim/find@1",
+        {"target_id": "cup.red", "destination_id": "shelf"},
+    )
+    sibling = replace(live, id="second")
+    r = rig_factory(
+        lambda _: {"primary": PlanGraph((live, sibling), "second", "sim/find@1")}
+    )
+    r.provider.auto_finish = False
+    first = frozen(r)
+    r.executor.prepare(r.store.task(r.task), sibling)
+    second = r.store.db.execute("SELECT * FROM attempts WHERE node='second'").fetchone()
+    r.executor.send(first)
+    r.executor.send(second)
+    assert r.store.task(r.task)["state"] == "BLOCKED"
+    assert (
+        r.store.db.execute(
+            "SELECT state FROM attempts WHERE inv=?", (second["inv"],)
+        ).fetchone()[0]
+        == "WITHDRAWN"
+    )
+    restart(r)
+    r.clock.advance(r.executor.briefs.period_ns)
+    r.driver.run_until_idle()
+    assert [
+        (m["phase"]["invocation_id"], m["operation"])
+        for m in r.monitor.messages
+        if "operation" in m
+    ] == [(second["inv"], "REVOKE")]
+    assert r.monitor.messages[-1]["phase"]["execution_id"] == "exec." + first["inv"]
