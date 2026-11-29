@@ -1,0 +1,220 @@
+{
+  "protocol_version": "1.0.0",
+  "capability_id": "sim.stage_for_next_use",
+  "capability_revision": "1",
+  "provider_id": "simulation",
+  "policy_version": "sim.1",
+  "schema_digest": "sha256:fba2e2467c738a53b029b1b7a496dad3e6452e7d1d2b57fdfd3d5f8679e052ca",
+  "description": "Simulation fixture: stage for next use.",
+  "interaction": "EXECUTION",
+  "parameter_schema": {
+    "type": "object",
+    "properties": {"target_id": {"type": "string", "minLength": 1}, "destination_id": {"type": "string", "minLength": 1}},
+    "required": ["target_id", "destination_id"],
+    "additionalProperties": false
+  },
+  "result_schema": {
+    "type": "object",
+    "properties": {"entity_id": {"type": "string", "minLength": 1}},
+    "required": [],
+    "additionalProperties": false
+  },
+  "body_requirements": {
+    "resource_kinds": ["MANIPULATOR", "END_EFFECTOR", "SUPPORT", "SENSOR"],
+    "required_profiles": ["hand.retain", "support.balance"]
+  },
+  "monitoring_requirements": {
+    "needs": [
+      {
+        "slot": "target_identity",
+        "kind_id": "generic/target_identity@1",
+        "required": true,
+        "on_coverage_loss": "SOFT_HOLD",
+        "arming_grace_policy_ref": "grace.target_identity@1",
+        "resource_roles": ["arm"],
+        "argument_bindings": [
+          {"argument": "targets", "source": "TARGET", "selector": "$.target_id", "cardinality": "MANY"},
+          {
+            "argument": "forbidden_targets",
+            "source": "FORBIDDEN_TARGETS",
+            "selector": "forbidden_targets",
+            "cardinality": "MANY"
+          },
+          {
+            "argument": "destinations",
+            "source": "TARGET",
+            "selector": "$.destination_id",
+            "cardinality": "MANY"
+          }
+        ],
+        "evidence_roles": ["camera"]
+      },
+      {
+        "slot": "motion_envelope",
+        "kind_id": "generic/motion_envelope@1",
+        "required": true,
+        "on_coverage_loss": "SLOW",
+        "arming_grace_policy_ref": "grace.motion_envelope@1",
+        "resource_roles": ["arm"],
+        "argument_bindings": [
+          {
+            "argument": "envelope_policy_ref",
+            "source": "CONSTANT",
+            "value": "sim.stage_for_next_use.motion_envelope@1",
+            "cardinality": "ONE"
+          }
+        ],
+        "evidence_roles": ["arm"]
+      },
+      {
+        "slot": "posture_balance",
+        "kind_id": "generic/posture_balance@1",
+        "required": true,
+        "on_coverage_loss": "SLOW",
+        "arming_grace_policy_ref": "grace.posture_balance@1",
+        "resource_roles": ["arm", "support"],
+        "argument_bindings": [
+          {
+            "argument": "balance_policy_ref",
+            "source": "CONSTANT",
+            "value": "sim.stage_for_next_use.posture_balance@1",
+            "cardinality": "ONE"
+          }
+        ],
+        "evidence_roles": ["support"]
+      },
+      {
+        "slot": "contact_force_envelope",
+        "kind_id": "generic/contact_force_envelope@1",
+        "required": true,
+        "on_coverage_loss": "SOFT_HOLD",
+        "arming_grace_policy_ref": "grace.contact_force_envelope@1",
+        "resource_roles": ["hand"],
+        "argument_bindings": [
+          {
+            "argument": "threshold_policy_ref",
+            "source": "CONSTANT",
+            "value": "sim.stage_for_next_use.contact_force_envelope@1",
+            "cardinality": "ONE"
+          },
+          {
+            "argument": "evidence_mode",
+            "source": "CONSTANT",
+            "value": "RAW_COUNT_RELATIVE",
+            "cardinality": "ONE"
+          },
+          {"argument": "channel_ids", "source": "CONSTANT", "value": ["index"], "cardinality": "MANY"}
+        ],
+        "evidence_roles": ["hand"]
+      },
+      {
+        "slot": "people_workspace",
+        "kind_id": "generic/people_workspace@1",
+        "required": true,
+        "on_coverage_loss": "SOFT_HOLD",
+        "arming_grace_policy_ref": "grace.people_workspace@1",
+        "resource_roles": ["arm"],
+        "argument_bindings": [
+          {
+            "argument": "workspace_policy_ref",
+            "source": "CONSTANT",
+            "value": "sim.stage_for_next_use.people_workspace@1",
+            "cardinality": "ONE"
+          }
+        ],
+        "evidence_roles": ["camera"]
+      },
+      {
+        "slot": "progress_duration",
+        "kind_id": "generic/progress_duration@1",
+        "required": true,
+        "on_coverage_loss": "SLOW",
+        "arming_grace_policy_ref": "grace.progress_duration@1",
+        "resource_roles": ["arm"],
+        "argument_bindings": [
+          {
+            "argument": "progress_policy_ref",
+            "source": "CONSTANT",
+            "value": "sim.stage_for_next_use.progress_duration@1",
+            "cardinality": "ONE"
+          }
+        ],
+        "evidence_roles": ["invocation"]
+      }
+    ]
+  },
+  "semantics": {
+    "temporal_form": "TRANSIENT",
+    "composition": "ATOMIC",
+    "resources": [
+      {"role": "arm", "access": "DRIVE", "required": true, "kind": "MANIPULATOR"},
+      {"role": "hand", "access": "DEPEND", "required": true, "kind": "END_EFFECTOR"},
+      {"role": "support", "access": "MAINTAINED", "required": true, "kind": "SUPPORT"},
+      {"role": "camera", "access": "OBSERVE", "required": true, "kind": "SENSOR"}
+    ],
+    "information": [
+      {"kind": "POSE", "source_role": "camera", "required": true, "max_age_ms": 250},
+      {"kind": "PROPRIOCEPTION", "source_role": "arm", "required": true, "max_age_ms": 250},
+      {"kind": "VISUAL_SEMANTIC", "source_role": "camera", "required": true, "max_age_ms": 250},
+      {"kind": "FORCE_TACTILE", "source_role": "hand", "required": false, "max_age_ms": 250}
+    ],
+    "contact": {"regime": "CONSTRAINED", "payload": "CARRY"},
+    "grounding": {
+      "target_params": ["target_id", "destination_id"],
+      "accepted_kinds": ["mask_ref", "bbox", "point_2d", "pose_3d"]
+    },
+    "preconditions": [
+      {"id": "generic/mounted_on@1", "args": ["hand", "arm"]},
+      {"id": "generic/retention_valid@1", "args": ["$.target_id"]},
+      {
+        "id": "generic/contact_evidence_available@2",
+        "args": [
+          "hand",
+          {
+            "profile_id": "hand-actuator-axial-force@1",
+            "resource_kind": "END_EFFECTOR",
+            "information_kind": "FORCE_TACTILE",
+            "measurement_method": "DEDICATED_SENSOR",
+            "sensing_location": "ACTUATOR_AXIAL",
+            "contact_localization": false,
+            "quantity": "FORCE",
+            "raw_type": "INTEGER",
+            "raw_range": {"min": 0, "max": 1000},
+            "channel_ids": ["little", "ring", "middle", "index", "thumb_bend", "thumb_rotate"],
+            "channel_axis_roles": {
+              "little": "little",
+              "ring": "ring",
+              "middle": "middle",
+              "index": "index",
+              "thumb_bend": "thumb_flex",
+              "thumb_rotate": "thumb_rotate"
+            },
+            "available": true,
+            "raw_units": "count"
+          },
+          [
+            {
+              "profile_id": "retained-load-observation@1",
+              "input_kinds": ["POSE", "PROPRIOCEPTION", "VISUAL_SEMANTIC"],
+              "validation_status": "NEEDS_VALIDATION"
+            }
+          ]
+        ]
+      }
+    ],
+    "effects": [
+      {
+        "predicate": {"id": "simulation/aligned_with_support@1", "args": ["$.target_id"]},
+        "evidence_spec": "independent-vision@1"
+      }
+    ],
+    "state_left": [
+      {"role": "arm", "disposition": "RELEASED"},
+      {"role": "hand", "disposition": "KEEP_MAINTAINED", "mode_class": "RETENTION"},
+      {"role": "support", "disposition": "KEEP_MAINTAINED", "mode_class": "BALANCE"},
+      {"role": "camera", "disposition": "RELEASED"}
+    ]
+  },
+  "limits": {"max_runtime_ms": 8000, "start_within_ms": 700, "safety_profiles": ["body.manip"]},
+  "cancellation": {"strategy": "STOP_AND_HOLD", "max_quiesce_ms": 1200, "fallback_profile": "body.protect"}
+}

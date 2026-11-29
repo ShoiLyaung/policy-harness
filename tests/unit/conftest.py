@@ -45,3 +45,30 @@ def ids(seed):
 @pytest.fixture
 def fault_rng(seed):
     return random.Random(seed)
+
+
+@pytest.fixture(scope="session")
+def operations(contracts):
+    from policy_harness.contracts.operations import Operations
+    from policy_harness.contracts.registry import ContractRegistry
+
+    return Operations(ContractRegistry.load(contracts))
+
+
+@pytest.fixture
+def example(contracts):
+    import json
+
+    def load(name):
+        return json.loads((contracts / "examples" / f"{name}.json").read_bytes())
+
+    return load
+
+
+@pytest.fixture
+def port():
+    from unittest.mock import Mock
+
+    from policy_harness.s1.port import S1Transport
+
+    return Mock(spec=S1Transport)
