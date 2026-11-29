@@ -32,3 +32,13 @@ def test_seeded_resume(seed, ids):
     resumed = IdSource(seed, ids.high_water)
     assert IdSource(seed).new("inv") == first
     assert first != resumed.new("inv") == ids.new("inv")
+
+
+@pytest.mark.parametrize("invalid", ["", " ", "two words", "domain\n"])
+def test_mapping_and_kind_identifiers(invalid, ids):
+    for source, target in ((invalid, "ok"), ("ok", invalid)):
+        with pytest.raises(ValueError):
+            ClockMapping(source, target, 0, 0)
+    with pytest.raises(ValueError):
+        ids.new(invalid)
+    assert ids.high_water == 0

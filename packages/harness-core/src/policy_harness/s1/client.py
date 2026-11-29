@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Literal, TypedDict
 
+from ..contracts.errors import LocalContractError
 from ..contracts.operations import (
     NO_BINDING,
     Advice,
@@ -14,10 +15,18 @@ from ..contracts.operations import (
     PreparedRequest,
     UncertainTransport,
     Valid,
+    safe_advice,
 )
-from .port import S1Transport
+from .port import S1Transport, TransportIOError
 
-__all__ = ["Advice", "CoreExecutionClient", "ErrorPolicy"]
+__all__ = [
+    "AdmissionRecord",
+    "Advice",
+    "CoreExecutionClient",
+    "ErrorPolicy",
+    "Execution",
+    "InvocationLookup",
+]
 
 
 class _LedgerFields(TypedDict, total=False):
@@ -26,11 +35,13 @@ class _LedgerFields(TypedDict, total=False):
 
 
 class AdmissionRecord(_LedgerFields):
+    protocol_version: str
     invocation_id: str
     status: Literal["PENDING", "REJECTED", "ADMITTED"]
 
 
 class InvocationLookup(_LedgerFields):
+    protocol_version: str
     invocation_id: str
     status: Literal["PENDING", "REJECTED", "ADMITTED", "ABSENT"]
     checked_at: dict[str, object]
@@ -38,13 +49,25 @@ class InvocationLookup(_LedgerFields):
     core_evidence: dict[str, object]
 
 
-class Execution(TypedDict):
+class _ExecutionFields(TypedDict, total=False):
+    started_at: dict[str, Any]
+    terminal_at: dict[str, Any]
+    progress: dict[str, Any]
+    result: dict[str, Any]
+
+
+class Execution(_ExecutionFields):
+    protocol_version: str
     execution_id: str
     invocation_id: str
-    state: str
     body_ref: dict[str, str]
-    cancel: dict[str, object]
-    core_evidence: dict[str, object]
+    core_evidence: dict[str, Any]
+    state: Literal["ADMITTED", "RUNNING", "STOPPING", "SUCCEEDED", "FAILED", "CANCELED"]
+    revision: int
+    admitted_at: dict[str, Any]
+    updated_at: dict[str, Any]
+    leases: list[dict[str, Any]]
+    cancel: dict[str, Any]
 
 
 class CoreExecutionClient:
@@ -56,14 +79,14 @@ class CoreExecutionClient:
     ) -> None:
         self.operations = operations
         self.transport = transport
-        self.policy = policy or ErrorPolicy()
+        self.policy = ErrorPolicy() if policy is None else policy
 
     def _exchange(self, request: PreparedRequest) -> Valid[Any] | UncertainTransport:
         try:
             raw = self.transport.exchange(request)
-        except OSError:
+        except TransportIOError:
             return UncertainTransport(
-                request.op, None, "io", None, self.policy.classify(request.op, None)
+                request.op, None, "io", None, safe_advice(self.policy, request.op, None)
             )
         return self.operations.decode(request, raw, self.policy)
 
@@ -75,7 +98,7 @@ class CoreExecutionClient:
 
     def create(
         self,
-        frozen: bytes | Mapping[str, object],
+        frozen: bytes | bytearray | memoryview | Mapping[str, object],
         *,
         key: str | None = None,
         expected: Correlation = NO_BINDING,
@@ -92,12 +115,14 @@ class CoreExecutionClient:
         invocation_id: str,
         *,
         body_id: str | None = None,
-        resource_ids: tuple[str, ...] = (),
+        resource_ids: list[str] | tuple[str, ...] = (),
         expected: Correlation = NO_BINDING,
     ) -> Valid[InvocationLookup] | UncertainTransport:
         query: dict[str, str | list[str]] = {}
         if body_id is not None:
             query["body_id"] = body_id
+        if not isinstance(resource_ids, (list, tuple)):
+            raise LocalContractError("resource_ids must be a list or tuple")
         if resource_ids:
             query["resource_ids"] = list(resource_ids)
         return self._exchange(
@@ -124,12 +149,12 @@ class CoreExecutionClient:
     def cancel(
         self,
         execution_id: str,
-        frozen: bytes | Mapping[str, object],
+        frozen: bytes | bytearray | memoryview | Mapping[str, object],
         *,
-        key: str | None,
+        key: str,
         expected: Correlation = NO_BINDING,
     ) -> Valid[Execution] | UncertainTransport:
-        headers = {} if key is None else {"Idempotency-Key": key}
+        headers = {"Idempotency-Key": key}
         return self._exchange(
             self.operations.prepare(
                 "cancelExecution",

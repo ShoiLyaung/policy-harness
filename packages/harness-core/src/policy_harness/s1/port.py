@@ -15,7 +15,7 @@ class TransportIOError(OSError):
 class RawReply:
     status: int
     media_type: str
-    body: bytes
+    body: bytes | bytearray | memoryview
 
 
 class S1Transport(Protocol):

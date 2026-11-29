@@ -25,7 +25,7 @@ def test_cards_and_briefs(contracts):
         *examples.glob("capability.*.json"),
         *Path(__file__).resolve().with_name("cards").glob("*.json"),
     ]
-    for path in cards:
+    for path in sorted(cards):
         card = json.loads(path.read_bytes())
         projection = dict(card)
         del projection["schema_digest"]
@@ -34,7 +34,7 @@ def test_cards_and_briefs(contracts):
             == node_digest(contracts, projection)
             == card["schema_digest"]
         ), path
-    for path in examples.glob("monitoring-brief.*.json"):
+    for path in sorted(examples.glob("monitoring-brief.*.json")):
         brief = json.loads(path.read_bytes())
         projection = deepcopy(brief)
         for key in ("content_digest", "sent_at", "valid_until"):
@@ -59,3 +59,11 @@ def test_canonical_edges(contracts):
     for n in (limit + 1, -limit - 1):
         with pytest.raises(LocalContractError):
             sha256_digest({"nested": [n]})
+
+
+def test_noncanonical_values_are_local_errors():
+    cyclic = {}
+    cyclic["self"] = cyclic
+    for value in (cyclic, {"\ud800": 1}):
+        with pytest.raises(LocalContractError):
+            sha256_digest(value)

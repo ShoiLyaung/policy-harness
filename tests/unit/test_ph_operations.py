@@ -1,8 +1,16 @@
 import json
+from types import MappingProxyType
+from unittest.mock import Mock
 
 import pytest
 from policy_harness.contracts.errors import LocalContractError
-from policy_harness.contracts.operations import Correlation, UncertainTransport, Valid
+from policy_harness.contracts.operations import (
+    Advice,
+    Correlation,
+    ErrorPolicy,
+    UncertainTransport,
+    Valid,
+)
 from policy_harness.s1.client import CoreExecutionClient
 from policy_harness.s1.port import RawReply, TransportIOError
 
@@ -20,7 +28,7 @@ def test_parameter_binding(operations, port, example):
         lambda: client.create(iv, key="wrong"),
         lambda: client.create({"invocation_id": "only"}),
         lambda: client.create(b"{"),
-        lambda: client.cancel(eid, cancel, key=None),
+        lambda: operations.prepare("cancelExecution", path={"id": eid}, body=cancel),
         lambda: client.cancel(eid, cancel, key="wrong"),
         lambda: client.cancel("other", cancel, key="c"),
         lambda: client.execution("invalid id"),
@@ -142,3 +150,142 @@ def test_lookup_correlations(operations, port, example):
 def test_decoder_only_construction():
     with pytest.raises(TypeError):
         Valid(object(), b"{}", "getHealth")
+
+
+def test_precision_before_schema(operations, port, example):
+    client = CoreExecutionClient(operations, port)
+    token = "0.99999999999999999"
+    record = example("execution.running")
+    record["revision"] = "token"
+    raw = json.dumps(record).replace('"token"', token).encode()
+    port.exchange.return_value = RawReply(200, "application/json", raw)
+    assert client.execution(record["execution_id"]).reason == "json"
+    iv = example("invocation.pick-red-cup")
+    iv["attempt"] = "token"
+    port.exchange.reset_mock()
+    with pytest.raises(LocalContractError):
+        client.create(json.dumps(iv).replace('"token"', token).encode())
+    port.exchange.assert_not_called()
+
+
+@pytest.mark.parametrize("wrap", [bytearray, memoryview])
+def test_buffers_frozen(operations, port, example, wrap):
+    client = CoreExecutionClient(operations, port)
+    source = bytearray(b"[]")
+    port.exchange.return_value = RawReply(200, "application/json", wrap(source))
+    outcome = client.capabilities()
+    source[:] = b"{}"
+    assert isinstance(outcome, Valid) and outcome.value == [] and outcome.raw == b"[]"
+    frozen = json.dumps(example("invocation.pick-red-cup")).encode()
+    original = bytearray(frozen)
+    client.create(wrap(original))
+    original[0] = 0
+    sent = port.exchange.call_args.args[0].body
+    assert type(sent) is bytes and sent == frozen
+
+
+@pytest.mark.parametrize(
+    ("status", "media", "body", "reason", "reported"),
+    [
+        (200.5, "application/json", b"[]", "io", None),
+        (True, "application/json", b"[]", "io", None),
+        (99, "application/json", b"[]", "io", None),
+        (600, "application/json", b"[]", "io", None),
+        (200, None, b"[]", "media", 200),
+        (409, None, b'{"reason_code":"transport/conflict"}', "non_2xx", 409),
+        (200, "application/json", None, "json", 200),
+    ],
+)
+def test_envelope_failures(operations, port, status, media, body, reason, reported):
+    port.exchange.return_value = RawReply(status, media, body)
+    outcome = CoreExecutionClient(operations, port).capabilities()
+    assert isinstance(outcome, UncertainTransport)
+    assert (outcome.reason, outcome.status, outcome.problem) == (reason, reported, None)
+
+
+@pytest.mark.parametrize(
+    "fault", [RuntimeError("classifier"), {"status": "ABSENT"}, Advice(alert=1)]
+)
+@pytest.mark.parametrize("io", [True, False])
+def test_classifier_failure_is_uncertain(operations, port, fault, io):
+    policy = Mock(spec=ErrorPolicy)
+    if isinstance(fault, Exception):
+        policy.classify.side_effect = fault
+    else:
+        policy.classify.return_value = fault
+    if io:
+        port.exchange.side_effect = TransportIOError()
+    else:
+        port.exchange.return_value = RawReply(409, "application/json", b"[]")
+    outcome = CoreExecutionClient(operations, port, policy).capabilities()
+    assert isinstance(outcome, UncertainTransport)
+    assert outcome.reason == ("io" if io else "non_2xx")
+    assert type(outcome.advice) is Advice and outcome.advice == Advice(False, True)
+
+
+@pytest.mark.parametrize(
+    ("key", "advice"),
+    [
+        ("bad", Advice()),
+        (("other", 500), Advice()),
+        (("getHealth", "bad"), Advice()),
+        (("getHealth", False), Advice()),
+        (("getHealth", 404), Advice(1, True)),
+        (("getHealth", None), {"status": "ABSENT"}),
+    ],
+)
+def test_invalid_policy_configuration(key, advice):
+    with pytest.raises(TypeError):
+        ErrorPolicy({key: advice})
+
+
+def test_port_local_oserror_propagates(operations, port):
+    port.exchange.side_effect = OSError("local failure")
+    with pytest.raises(OSError, match="local failure"):
+        CoreExecutionClient(operations, port).health()
+
+
+@pytest.mark.parametrize("bad", ["RA", b"RA", None, {"RA"}, iter(["RA"])])
+def test_resource_ids_container(operations, port, bad):
+    with pytest.raises(LocalContractError):
+        CoreExecutionClient(operations, port).lookup("i", resource_ids=bad)
+    port.exchange.assert_not_called()
+
+
+def test_ecma_ids_at_each_boundary(operations, port, example):
+    client = CoreExecutionClient(operations, port)
+    iv = example("invocation.pick-red-cup")
+    iv["idempotency_key"] = "id\n"
+    with pytest.raises(LocalContractError):
+        client.create(iv, key="id\n")
+    with pytest.raises(LocalContractError):
+        client.create(iv)
+    for invalid in ("id\n", "a\ufeffb"):
+        with pytest.raises(LocalContractError):
+            client.execution(invalid)
+    port.exchange.assert_not_called()
+    record = example("execution.running")
+    eid = record["execution_id"]
+    port.exchange.return_value = reply({**record, "execution_id": "id\n"})
+    assert client.execution(eid).reason == "schema"
+
+
+def test_plain_mapping_and_encoding_errors(operations, port, example):
+    client = CoreExecutionClient(operations, port)
+    iv = example("invocation.pick-red-cup")
+    cyclic = {}
+    cyclic["self"] = cyclic
+    for invalid in (cyclic, {"\ud800": 1}, {"nested": {1: 2}}, {"a": {1}}):
+        with pytest.raises(LocalContractError):
+            client.create(invalid)
+    port.exchange.assert_not_called()
+    iv["body_ref"] = MappingProxyType(iv["body_ref"])
+    iv["bindings"] = tuple(iv["bindings"])
+    port.exchange.return_value = reply(
+        {
+            "protocol_version": "1.0.0",
+            "status": "PENDING",
+            "invocation_id": iv["invocation_id"],
+        }
+    )
+    assert isinstance(client.create(MappingProxyType(iv)), Valid)

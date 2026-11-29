@@ -12,6 +12,11 @@ class Settings:
     seed: int | None = None
 
 
+def _require_identifier(value: str) -> None:
+    if not value or any(c.isspace() for c in value):
+        raise ValueError("expected a nonempty identifier without whitespace")
+
+
 @dataclass(frozen=True)
 class Stamp:
     t: int
@@ -21,8 +26,7 @@ class Stamp:
     def __post_init__(self) -> None:
         if self.t < 0 or (self.uncertainty_ms or 0) < 0:
             raise ValueError("timestamp and uncertainty must be nonnegative")
-        if not self.clock_domain or any(c.isspace() for c in self.clock_domain):
-            raise ValueError("invalid clock domain")
+        _require_identifier(self.clock_domain)
 
 
 @dataclass(frozen=True)
@@ -39,6 +43,8 @@ class ClockMapping:
     error_ns: int
 
     def __post_init__(self) -> None:
+        _require_identifier(self.source)
+        _require_identifier(self.target)
         if self.error_ns < 0 or self.source == self.target:
             raise ValueError("expected distinct domains and a nonnegative error bound")
 
@@ -105,8 +111,11 @@ class IdSource:
         self.high_water = high_water
 
     def new(self, kind: str) -> str:
+        _require_identifier(kind)
         self.high_water += 1
         if self.seed is None:
             return f"{kind}.{uuid4()}"
-        identity = uuid5(NAMESPACE_URL, f"policy-harness/{self.seed}/{self.high_water}/{kind}")
+        identity = uuid5(
+            NAMESPACE_URL, f"policy-harness/{self.seed}/{self.high_water}/{kind}"
+        )
         return f"{kind}.{identity}"
