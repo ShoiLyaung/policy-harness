@@ -5,6 +5,7 @@ import sqlite3
 from concurrent.futures import Future
 from dataclasses import asdict
 
+from .budgets import Budgets, DeploymentPolicy
 from .canonical import jcs_bytes
 from .contracts.operations import Correlation, Valid
 from .evidence import S0AuthorityReader, historical_join
@@ -31,6 +32,9 @@ class Driver:
         self.poll_ns = poll_ns
         self.reconciler = Reconciler(executor, poll_ns)
         self.recovery = Recovery(executor, authority)
+        self.budgets = Budgets(
+            executor, self.recovery, DeploymentPolicy({}, {}, lambda ref: None)
+        )
         self.inbox: Inbox | None = None
         self.tickets: dict[tuple[str, int], Future[PlanGraph]] = {}
 
@@ -158,7 +162,7 @@ class Driver:
 
     def verify(self) -> bool:
         a = self.store.one(
-            "SELECT a.*,o.payload,n.definition,t.rev AS current_rev,t.state AS task_state,t.intent,g.terminal "
+            "SELECT a.*,o.payload,o.frozen,n.definition,t.rev AS current_rev,t.state AS task_state,t.intent,g.terminal "
             "FROM attempts a JOIN outbox o USING(inv) JOIN nodes n USING(task,rev,node) JOIN tasks t ON t.task=a.task "
             "JOIN graphs g ON g.task=a.task AND g.rev=a.rev WHERE a.state='VERIFY' AND a.poll_at<=? "
             "ORDER BY a.rowid LIMIT 1",
@@ -178,7 +182,11 @@ class Driver:
         settled = self.recovery.inspect(a, execution)
         joined = settled and historical_join(execution, self.authority)
         node = PlanNode(**json.loads(a["definition"]))
-        current = a["current_rev"] == a["rev"] and a["task_state"] == "ACTIVE"
+        current = (
+            a["current_rev"] == a["rev"]
+            and a["task_state"] == "ACTIVE"
+            and not a["frozen"]
+        )
         verdict = self._verification(
             a,
             execution,
@@ -311,6 +319,7 @@ class Driver:
             or self.executor.send()
             or self.plan()
             or self.verify()
+            or self.budgets.step()
             or self.graph()
         )
 

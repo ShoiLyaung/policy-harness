@@ -10,6 +10,7 @@ from .runtime import Stamp, is_fresh
 if TYPE_CHECKING:
     from .recovery import Recovery
 
+from .budgets import record_failures
 from .canonical import jcs_bytes
 from .contracts.errors import LocalContractError
 from .contracts.registry import ContractRegistry
@@ -173,6 +174,8 @@ class Inbox:
                 },
             )
         tx.event(task, kind, m)
+        if kind == "interrupt":
+            record_failures(tx, t, m)
 
     def drain(self) -> bool:
         row = self.store.one(
@@ -201,7 +204,10 @@ class Inbox:
                 and m["interrupt"].get("goal_revision_hint") == t["rev"]
             ):
                 correction = self.inputs.recover(
-                    t["task"], t["principal"], t["rev"], tuple(ref for ref in refs if ref in seen)
+                    t["task"],
+                    t["principal"],
+                    t["rev"],
+                    tuple(ref for ref in refs if ref in seen),
                 )
         with self.store.transaction() as tx:
             if (

@@ -5,6 +5,7 @@ from pathlib import Path
 from policy_harness.api import CoreAPI
 from policy_harness.authorization import DeploymentAuthorization
 from policy_harness.briefs import BriefScheduler
+from policy_harness.budgets import DeploymentPolicy
 from policy_harness.contracts.operations import Operations
 from policy_harness.contracts.registry import ContractRegistry
 from policy_harness.driver import Driver
@@ -50,6 +51,7 @@ class Rig:
             self.s0, clock, [*iv["targets"], *iv["forbidden_targets"], shelf]
         )
         self.s1 = FakeS1(self.s0, self.world, self.cards, clock)
+        self.world.changes = {}
         self.monitor = FakeMonitor()
         self.inputs = FakeAuthoritativeInputs()
         needs = [n for c in cards for n in c["monitoring_requirements"]["needs"]]
@@ -102,6 +104,11 @@ class Rig:
             {"monitor.local": "MONITOR", "s0.local": "S0"},
         )
         self.driver.inbox = self.inbox
+        self.driver.budgets.policy = DeploymentPolicy(
+            {c["schema_digest"]: "sim.rearm" for c in self.cards.values()},
+            {"sim.rearm": 1},
+            self.world.changes.get,
+        )
         self.api = CoreAPI(self.store)
 
     def start(self):

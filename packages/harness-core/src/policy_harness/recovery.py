@@ -169,6 +169,26 @@ class Recovery:
                         "DELETE FROM resource_fences WHERE body=? AND rid=? AND cause=?",
                         key,
                     )
+                if usable:
+                    for applied in self.store.rows(
+                        "SELECT payload FROM inbox WHERE kind='protection' AND task=?",
+                        (a["task"],),
+                    ):
+                        receipt = json.loads(applied[0])
+                        if (
+                            rid in receipt["scope"]["resource_ids"]
+                            and snap["protection_epoch"] > receipt["protection_epoch"]
+                            and receipt["scope"]["body_id"]
+                            == inv["body_ref"]["body_id"]
+                        ):
+                            tx.db.execute(
+                                "DELETE FROM resource_fences WHERE body=? AND rid=? AND cause=?",
+                                (
+                                    inv["body_ref"]["body_id"],
+                                    rid,
+                                    receipt["protection_id"],
+                                ),
+                            )
             tx.db.execute(
                 "UPDATE attempts SET view=? WHERE inv=?",
                 ("CURRENT" if settled else "QUARANTINED", a["inv"]),

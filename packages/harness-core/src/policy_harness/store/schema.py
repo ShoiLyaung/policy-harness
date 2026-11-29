@@ -43,6 +43,11 @@ CREATE TABLE IF NOT EXISTS resync_checkpoints(id TEXT PRIMARY KEY,task TEXT REFE
 CREATE UNIQUE INDEX IF NOT EXISTS open_checkpoint ON resync_checkpoints(producer,boot) WHERE state='OPEN';
 CREATE TABLE IF NOT EXISTS clearances(eid TEXT,fault TEXT,rid TEXT,controller INTEGER,protection INTEGER,record TEXT,
  PRIMARY KEY(eid,fault,rid,controller,protection));
+CREATE TABLE IF NOT EXISTS retry_budgets(task TEXT,node TEXT,kind TEXT,failure TEXT,used INTEGER NOT NULL CHECK(used>=0),
+ PRIMARY KEY(task,node,kind,failure));
+CREATE TABLE IF NOT EXISTS rearm_failures(event TEXT,slot TEXT,task TEXT,rev INTEGER,node TEXT,inv TEXT,kind TEXT,failure TEXT,
+ fp TEXT,missing BLOB,protection TEXT,at BLOB,publisher TEXT,digest TEXT,state TEXT,PRIMARY KEY(event,slot));
+CREATE TABLE IF NOT EXISTS condition_changes(observation TEXT PRIMARY KEY,producer TEXT,boot TEXT,seq INTEGER,witness BLOB,UNIQUE(producer,boot,seq));
 CREATE TABLE IF NOT EXISTS task_events(seq INTEGER PRIMARY KEY AUTOINCREMENT, task TEXT, kind TEXT, payload BLOB);
 CREATE INDEX IF NOT EXISTS task_event_page ON task_events(task,seq);
 CREATE TABLE IF NOT EXISTS trace(seq INTEGER PRIMARY KEY AUTOINCREMENT, task TEXT, kind TEXT, payload BLOB);

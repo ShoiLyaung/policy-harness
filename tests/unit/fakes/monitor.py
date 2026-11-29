@@ -4,6 +4,7 @@ import json
 class FakeMonitor:
     def __init__(self):
         self.messages = []
+        self.protection_requests = []
         self.on_push = None
         self.pending = []
         self.retained = []
@@ -40,3 +41,17 @@ class FakeMonitor:
         return [
             item for item in self.retained if item[2]["producer"]["sequence"] > cursor
         ]
+
+    def interrupt(self, task, event, s0, *, receipt_first):
+        self.protection_requests.append(
+            {
+                "event_ref": event["event_id"],
+                "protection_id": event["protection_ref"],
+                "level": "SOFT_HOLD",
+            }
+        )
+        receipt = s0.protect(event)
+        message = self.publish(task, event, deliver=False)
+        items = [("monitor.local", task, message), ("s0.local", task, receipt)]
+        self.pending.extend(reversed(items) if receipt_first else items)
+        return receipt

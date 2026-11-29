@@ -7,12 +7,13 @@ from .briefs import BriefScheduler
 from .canonical import jcs_bytes
 from .context import World
 from .contracts.operations import Valid
-from .model import GapReport, stamp
+from .model import Document, GapReport, stamp
 from .plan import PlanNode
 from .resolver import BoundCall, Resolver
 from .runtime import Clock, Stamp, definitely_before
 from .s1.client import CoreExecutionClient
 from .store import Store
+from .store.sqlite import Tx
 
 
 def noop(point: str) -> None:
@@ -65,7 +66,12 @@ class Executor:
                 return True
         return False
 
-    def prepare(self, task: sqlite3.Row, node: PlanNode) -> bool:
+    def prepare(
+        self,
+        task: sqlite3.Row,
+        node: PlanNode,
+        authorize: Callable[[Tx, Document, list[Document]], bool] | None = None,
+    ) -> bool:
         bound = self.resolve(task, node)
         args = (task["task"], task["rev"], node.id)
         with self.store.transaction() as tx:
@@ -105,6 +111,8 @@ class Executor:
                 "./schemas/invocation.schema.json", inv
             )
             brief = self.briefs.freeze(tx, inv, bound.clauses)
+            if authorize and not authorize(tx, inv, bound.clauses):
+                return False
             iid = inv["invocation_id"]
             tx.db.execute(
                 "INSERT INTO attempts(inv,task,rev,node,number,state) VALUES(?,?,?,?,?,'FROZEN')",

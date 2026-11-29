@@ -177,3 +177,22 @@ class FakeS0:
         for rid in resources:
             self.protected.pop(rid, None)
         return receipt
+
+    def protect(self, event):
+        self.protection_epoch += 1
+        for rid in event["scope"]["resource_ids"]:
+            self.protected[rid] = [event["protection_ref"]]
+        return {
+            "protocol_version": "1.0.0",
+            "protection_id": event["protection_ref"],
+            "event_ref": event["event_id"],
+            "producer": {
+                "id": "s0.local",
+                "boot_id": "ctrl.1",
+                "sequence": self.protection_epoch - 1,
+            },
+            "scope": event["scope"],
+            "level": "SOFT_HOLD",
+            "applied_at": stamp(self.clock.now()),
+            "protection_epoch": self.protection_epoch,
+        }
