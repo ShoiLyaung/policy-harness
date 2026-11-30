@@ -17,6 +17,13 @@ class PlanNode:
     condition: str = ""
     gates: tuple[str, ...] = ()
 
+    @classmethod
+    def from_dict(cls, data: Document) -> "PlanNode":
+        fields = data.copy()
+        for key in ("depends", "one_of", "gates"):
+            fields[key] = tuple(fields.get(key, ()))
+        return cls(**fields)
+
 
 @dataclass(frozen=True)
 class PlanGraph:

@@ -12,7 +12,7 @@ from ..contracts.operations import Valid
 from ..model import Document
 from ..runtime import IdSource
 from ..s1.client import AdmissionRecord, Execution, InvocationLookup
-from .schema import DDL
+from .schema import DDL, rekey_records
 
 
 class Tx:
@@ -37,6 +37,20 @@ class Tx:
         self.db.execute("INSERT INTO trace(task,kind,payload) VALUES(?,?,?)", values)
         self.db.execute(
             "INSERT INTO task_events(task,kind,payload) VALUES(?,?,?)", values
+        )
+
+    def ensure_cancel(self, inv: str, eid: str) -> None:
+        if self.db.execute(
+            "SELECT 1 FROM cancel_intents WHERE inv=?", (inv,)
+        ).fetchone():
+            return
+        key = self.new("cancel")
+        payload = jcs_bytes(
+            {"protocol_version": "1.0.0", "execution_id": eid, "idempotency_key": key}
+        )
+        self.db.execute(
+            "INSERT INTO cancel_intents(inv,key,payload,state,due) VALUES(?,?,?,'READY',0)",
+            (inv, key, payload),
         )
 
     def apply_admission(
@@ -75,13 +89,23 @@ class Tx:
                     "UPDATE attempts SET poll_at=0 WHERE inv=?", (a["inv"],)
                 )
         elif proven_absence and a["admission"] is None:
+            self.db.execute("DELETE FROM resume_checks WHERE inv=?", (a["inv"],))
             self.db.execute(
                 "UPDATE attempts SET state='ABSENT',view='CURRENT' WHERE inv=?",
                 (a["inv"],),
             )
             self.db.execute(
-                "UPDATE nodes SET state='REOBSERVE' WHERE task=? AND rev=? AND node=?",
-                (a["task"], a["rev"], a["node"]),
+                "UPDATE nodes SET state='REOBSERVE' WHERE task=? AND rev=? AND node=? AND state='WAIT' "
+                "AND NOT EXISTS (SELECT 1 FROM attempts WHERE task=? AND rev=? AND node=? AND number>?)",
+                (
+                    a["task"],
+                    a["rev"],
+                    a["node"],
+                    a["task"],
+                    a["rev"],
+                    a["node"],
+                    a["number"],
+                ),
             )
             self.event(a["task"], "absence_proven", {"invocation_id": a["inv"]})
         else:
@@ -93,6 +117,8 @@ class Tx:
     def _admission(self, a: sqlite3.Row, status: str, eid: str | None) -> None:
         if a["eid"] and eid != a["eid"]:
             raise ValueError("changed execution mapping")
+        if status == "REJECTED":
+            self.db.execute("DELETE FROM resume_checks WHERE inv=?", (a["inv"],))
         state = {
             "ADMITTED": "DISPATCHED",
             "PENDING": "RECONCILING",
@@ -174,7 +200,12 @@ class Store:
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("PRAGMA synchronous=FULL")
         db.execute("PRAGMA foreign_keys=ON")
-        db.executescript(DDL)
+        try:
+            db.executescript(DDL)
+            rekey_records(db)
+        except Exception:
+            db.close()
+            raise
         return cls(db, ids or IdSource())
 
     @contextmanager

@@ -3,8 +3,8 @@
 import json
 from collections.abc import Callable
 
-from .canonical import jcs_bytes
 from .contracts.operations import Correlation, Valid
+from .evidence import resource_index
 from .executor import Executor
 from .model import Document
 from .runtime import Clock, Stamp, definitely_before, is_fresh
@@ -45,11 +45,14 @@ class AbsenceProof:
             or not is_fresh(Stamp(**body["captured_at"]), 250_000_000, self.clock)
         ):
             return False
-        rows = {r["resource_id"]: r for r in body["resources"]}
+        rows = resource_index(body["resources"])
+        if rows is None:
+            return False
         for binding in inv["bindings"]:
             row = rows.get(binding["resource_id"])
             if (
                 not row
+                or row["stable"] != "TRUE"
                 or row["active_claims"]
                 or row["dependent_execution_ids"]
                 or row["protection_ids"]
@@ -71,7 +74,7 @@ class Reconciler:
             (self.clock.now().t,),
         )
         if a is None:
-            return False
+            return self.cancel(quarantined_read=True)
         inv = json.loads(a["payload"])
         reply = self.executor.client.lookup(
             a["inv"],
@@ -98,30 +101,27 @@ class Reconciler:
                 )
         return True
 
-    def cancel(self) -> bool:
+    def cancel(self, *, quarantined_read: bool = False) -> bool:
+        # A quarantine can delay reconciliation, never the first durable stop.
+        # Its read lane shares the cancel intent's persisted backoff.
+        due_filter = (
+            "i.state='READ' AND a.view='QUARANTINED' AND i.due<=?"
+            if quarantined_read
+            else "(i.state IS NULL OR (i.due<=? AND (i.state='READY' OR (i.state='READ' AND a.view!='QUARANTINED'))))"
+        )
         a = self.store.one(
             "SELECT a.*,o.payload,i.key AS cancel_key,i.state AS cancel_state,i.payload AS cancel_payload,i.suppressed "
             "FROM attempts a JOIN outbox o USING(inv) LEFT JOIN cancel_intents i USING(inv) "
-            "WHERE a.eid IS NOT NULL AND o.frozen=1 AND (i.state IS NULL OR (i.state IN ('READY','READ') AND i.due<=?)) "
-            "ORDER BY a.rowid LIMIT 1",
+            "WHERE a.eid IS NOT NULL AND o.frozen=1 AND "
+            + due_filter
+            + " ORDER BY CASE WHEN i.state IS NULL OR i.state='READY' THEN 0 ELSE 1 END,coalesce(i.due,0),a.rowid LIMIT 1",
             (self.clock.now().t,),
         )
         if a is None:
             return False
         if a["cancel_key"] is None:
             with self.store.transaction() as tx:
-                key = tx.new("cancel")
-                payload = jcs_bytes(
-                    {
-                        "protocol_version": "1.0.0",
-                        "execution_id": a["eid"],
-                        "idempotency_key": key,
-                    }
-                )
-                tx.db.execute(
-                    "INSERT INTO cancel_intents(inv,key,payload,state,due) VALUES(?,?,?,'READY',0)",
-                    (a["inv"], key, payload),
-                )
+                tx.ensure_cancel(a["inv"], a["eid"])
             return True
         use_read = a["cancel_state"] == "READ"
         inv = json.loads(a["payload"])
@@ -138,9 +138,8 @@ class Reconciler:
             )
             self.executor.cut("after_cancel")
         with self.store.transaction() as tx:
-            if isinstance(reply, Valid):
-                if not tx.apply_execution(a, reply):
-                    return True
+            state = "READ"
+            if isinstance(reply, Valid) and tx.apply_execution(a, reply):
                 record = reply.value
                 state = (
                     ("READ" if a["suppressed"] else "READY")
@@ -152,15 +151,15 @@ class Reconciler:
                         "UPDATE attempts SET state='VERIFY',poll_at=0 WHERE inv=?",
                         (a["inv"],),
                     )
-            else:
-                state = "READ"
+            elif not isinstance(reply, Valid):
                 if not use_read and reply.advice.suppress_resend:
                     tx.db.execute(
                         "UPDATE cancel_intents SET suppressed=1 WHERE inv=?",
                         (a["inv"],),
                     )
                 tx.db.execute(
-                    "UPDATE attempts SET view='UNKNOWN' WHERE inv=?", (a["inv"],)
+                    "UPDATE attempts SET view='UNKNOWN' WHERE inv=? AND view!='QUARANTINED'",
+                    (a["inv"],),
                 )
                 tx.event(a["task"], "cancel_uncertain", {"invocation_id": a["inv"]})
             tx.db.execute(

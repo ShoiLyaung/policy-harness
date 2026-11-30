@@ -7,16 +7,17 @@ from dataclasses import asdict
 
 from .budgets import Budgets, DeploymentPolicy
 from .canonical import jcs_bytes
+from .context import Measurement
 from .contracts.errors import LocalContractError
 from .contracts.operations import Correlation, Valid
-from .evidence import S0AuthorityReader, historical_join
+from .evidence import S0AuthorityReader, historical_join, live_brief_evidence
 from .executor import Executor
 from .inbox import Inbox
 from .model import Document, GapReport
 from .plan import PlanGraph, Planner, PlanNode, Snapshot
 from .reconcile import Reconciler
 from .recovery import Recovery
-from .runtime import Stamp, is_fresh
+from .store.sqlite import Tx
 from .verifier import Verifier
 
 
@@ -42,7 +43,11 @@ class Driver:
 
         with self.store.transaction() as tx:
             tx.db.execute(
-                "INSERT OR IGNORE INTO resume_checks SELECT inv FROM attempts WHERE state IN ('CREATE_POSSIBLY_SENT','RECONCILING','DISPATCHED')"
+                "UPDATE resource_fences SET due=0 WHERE cause_type='PROTECTION'"
+            )
+            tx.db.execute("DELETE FROM resume_checks")
+            tx.db.execute(
+                "INSERT INTO resume_checks SELECT inv FROM attempts WHERE state IN ('CREATE_POSSIBLY_SENT','RECONCILING','DISPATCHED')"
             )
             tx.db.execute(
                 "UPDATE attempts SET state='RECONCILING',view='RECONCILING',poll_at=0 WHERE inv IN (SELECT inv FROM resume_checks)"
@@ -101,7 +106,7 @@ class Driver:
             }
             done = {r["node"] for r in nodes if r["state"] == "SUCCESS"} - fenced
             for r in nodes:
-                n = PlanNode(**json.loads(r["definition"]))
+                n = PlanNode.from_dict(json.loads(r["definition"]))
                 if n.id in fenced:
                     continue
                 if (
@@ -203,7 +208,6 @@ class Driver:
             if isinstance(result, Valid):
                 if tx.apply_execution(a, result):
                     execution = result.value
-                    live = execution["core_evidence"]
                     if "result" in execution:
                         tx.db.execute(
                             "UPDATE attempts SET state='VERIFY',poll_at=0 WHERE inv=?",
@@ -212,18 +216,8 @@ class Driver:
                         tx.db.execute(
                             "DELETE FROM resume_checks WHERE inv=?", (a["inv"],)
                         )
-                    elif (
-                        live["availability"] == "AVAILABLE"
-                        and not live["boot_fenced"]
-                        and live["protection_epoch"]
-                        == inv["safety"]["expected_protection_epoch"]
-                        and is_fresh(
-                            Stamp(**live["captured_at"]),
-                            self.verifier.age_ms * 1_000_000,
-                            self.clock,
-                        )
-                        and {r["resource_id"] for r in inv["bindings"]}
-                        <= {r["resource_id"] for r in live["resources"]}
+                    elif live_brief_evidence(
+                        inv, execution, self.clock, self.verifier.age_ms
                     ):
                         tx.db.execute(
                             "DELETE FROM resume_checks WHERE inv=?", (a["inv"],)
@@ -243,7 +237,7 @@ class Driver:
         a = self.store.one(
             "SELECT a.*,o.payload,o.frozen,n.definition,t.rev AS current_rev,t.state AS task_state,t.intent,g.terminal "
             "FROM attempts a JOIN outbox o USING(inv) JOIN nodes n USING(task,rev,node) JOIN tasks t ON t.task=a.task "
-            "JOIN graphs g ON g.task=a.task AND g.rev=a.rev WHERE a.state='VERIFY' AND NOT EXISTS(SELECT 1 FROM node_fences f WHERE (f.task,f.rev,f.node)=(a.task,a.rev,a.node)) AND a.poll_at<=? "
+            "JOIN graphs g ON g.task=a.task AND g.rev=a.rev WHERE a.state='VERIFY' AND (t.rev!=a.rev OR t.state!='ACTIVE' OR o.frozen=1 OR NOT EXISTS(SELECT 1 FROM node_fences f WHERE (f.task,f.rev,f.node)=(a.task,a.rev,a.node))) AND a.poll_at<=? "
             "ORDER BY a.rowid LIMIT 1",
             (self.clock.now().t,),
         )
@@ -273,40 +267,71 @@ class Driver:
         joined = (
             outputs_valid and settled and historical_join(execution, self.authority)
         )
-        node = PlanNode(**json.loads(a["definition"]))
+        node = PlanNode.from_dict(json.loads(a["definition"]))
         current = (
             a["current_rev"] == a["rev"]
             and a["task_state"] == "ACTIVE"
             and not a["frozen"]
         )
-        verdict = self._verification(
-            a,
-            execution,
-            joined,
-            current,
-            node.effect,
-            "EXECUTION",
-            a["eid"],
-            node.params,
-        )
-        if verdict == "SUCCESS" and node.id == a["terminal"]:
-            intent = json.loads(a["intent"])
+        measured = self._measure(a, node.effect, node.params)
+        goal = json.loads(a["intent"])
+        goal_measurements = None
+        if node.id == a["terminal"] and all(
+            v == "TRUE"
+            for v in self.verifier.checks(
+                a["admission"], execution, joined, current, *measured
+            ).values()
+        ):
+            goal_measurements = self._measure(a, goal["predicate"], goal)
+
+        # Measurements may have delivered an interrupt. Publish checks and
+        # advance progress under one fresh guard, with no port calls inside.
+        with self.store.transaction() as tx:
+            guard = self.store.one(
+                "SELECT a.latest,a.state AS attempt_state,n.state AS node_state,t.rev,t.state AS task_state,o.frozen,"
+                "EXISTS(SELECT 1 FROM node_fences f WHERE (f.task,f.rev,f.node)=(a.task,a.rev,a.node)) AS fenced "
+                "FROM attempts a JOIN outbox o USING(inv) JOIN nodes n USING(task,rev,node) JOIN tasks t USING(task) "
+                "WHERE a.inv=?",
+                (a["inv"],),
+            )
+            assert guard is not None
+            if guard["attempt_state"] != "VERIFY" or guard["latest"] != a["latest"]:
+                return True
+            current = (
+                current
+                and guard["rev"] == a["rev"]
+                and guard["task_state"] == "ACTIVE"
+                and guard["node_state"] == "WAIT"
+                and not guard["frozen"]
+            )
+            if current and guard["fenced"]:
+                return True
             verdict = self._verification(
+                tx,
                 a,
                 execution,
                 joined,
                 current,
-                intent["predicate"],
-                "TASK_REVISION",
-                a["task"],
-                intent,
+                node.effect,
+                "EXECUTION",
+                a["eid"],
+                measured,
             )
-        with self.store.transaction() as tx:
-            guard = self.store.one(
-                "SELECT 1 FROM tasks WHERE task=? AND rev=? AND state='ACTIVE'",
-                (a["task"], a["rev"]),
-            )
-            current = current and guard is not None
+            if verdict == "SUCCESS" and goal_measurements is not None:
+                verdict = self._verification(
+                    tx,
+                    a,
+                    execution,
+                    joined,
+                    current,
+                    goal["predicate"],
+                    "TASK_REVISION",
+                    a["task"],
+                    goal_measurements,
+                )
+            elif verdict == "SUCCESS" and node.id == a["terminal"]:
+                # Reobserve before committing a task whose goal was never measured.
+                verdict = "UNKNOWN"
             if verdict != "UNKNOWN" or not current:
                 tx.db.execute(
                     "UPDATE attempts SET state='CLOSED' WHERE inv=?", (a["inv"],)
@@ -330,8 +355,18 @@ class Driver:
         self.executor.briefs.deliver(a, "END")
         return True
 
+    def _measure(
+        self, a: sqlite3.Row, predicate: str, params: Document
+    ) -> tuple[Measurement, Measurement]:
+        world = self.executor.world
+        return (
+            world.measure(a["task"], a["rev"], predicate, params),
+            world.measure(a["task"], a["rev"], "core/intent_matches@1", params),
+        )
+
     def _verification(
         self,
+        tx: Tx,
         a: sqlite3.Row,
         execution: Document | None,
         joined: bool,
@@ -339,44 +374,40 @@ class Driver:
         predicate: str,
         kind: str,
         subject: str,
-        params: Document,
+        measurements: tuple[Measurement, Measurement],
     ) -> str:
-        effect = self.executor.world.measure(a["task"], a["rev"], predicate, params)
-        intent = self.executor.world.measure(
-            a["task"], a["rev"], "core/intent_matches@1", params
+        effect, intent = measurements
+        previous = self.store.one(
+            "SELECT id FROM verifications WHERE task=? AND rev=? AND subject=? ORDER BY rowid DESC",
+            (a["task"], a["rev"], subject),
         )
-        with self.store.transaction() as tx:
-            previous = self.store.one(
-                "SELECT id FROM verifications WHERE task=? AND rev=? AND subject=? ORDER BY rowid DESC",
-                (a["task"], a["rev"], subject),
-            )
-            v = self.verifier.evaluate(
-                vid=tx.new("verify"),
-                subject={"kind": kind, "id": subject},
-                task=a["task"],
-                revision=a["rev"],
-                current=current,
-                admission=a["admission"],
-                execution=execution,
-                joined=joined,
-                predicate=predicate,
-                effect=effect,
-                intent=intent,
-                supersedes=previous[0] if previous else None,
-            )
-            self.executor.resolver.registry.contracts.validate(
-                "./schemas/verification.schema.json", v
-            )
+        v = self.verifier.evaluate(
+            vid=tx.new("verify"),
+            subject={"kind": kind, "id": subject},
+            task=a["task"],
+            revision=a["rev"],
+            current=current,
+            admission=a["admission"],
+            execution=execution,
+            joined=joined,
+            predicate=predicate,
+            effect=effect,
+            intent=intent,
+            supersedes=previous[0] if previous else None,
+        )
+        self.executor.resolver.registry.contracts.validate(
+            "./schemas/verification.schema.json", v
+        )
+        tx.db.execute(
+            "INSERT INTO verifications VALUES(?,?,?,?,?)",
+            (v["verification_id"], a["task"], a["rev"], subject, jcs_bytes(v)),
+        )
+        for m in (effect, intent):
             tx.db.execute(
-                "INSERT INTO verifications VALUES(?,?,?,?,?)",
-                (v["verification_id"], a["task"], a["rev"], subject, jcs_bytes(v)),
+                "INSERT OR IGNORE INTO observations VALUES(?,?,?,?)",
+                (a["task"], a["rev"], m.id, jcs_bytes(asdict(m))),
             )
-            for m in (effect, intent):
-                tx.db.execute(
-                    "INSERT OR IGNORE INTO observations VALUES(?,?,?,?)",
-                    (a["task"], a["rev"], m.id, jcs_bytes(asdict(m))),
-                )
-            tx.event(a["task"], "verification", v)
+        tx.event(a["task"], "verification", v)
         return str(v["verdict"])
 
     def reevaluate(self) -> bool:
@@ -384,7 +415,7 @@ class Driver:
             "SELECT f.*,n.definition FROM node_fences f JOIN nodes n USING(task,rev,node) JOIN tasks t USING(task) "
             "WHERE disposition='REEVALUATE' AND t.rev=f.rev AND t.state='ACTIVE'"
         ):
-            node = PlanNode(**json.loads(row["definition"]))
+            node = PlanNode.from_dict(json.loads(row["definition"]))
             signal = self.executor.world.measure(
                 row["task"], row["rev"], "core/reevaluate@1", node.params
             )
@@ -411,11 +442,12 @@ class Driver:
         )
         if a is None:
             return False
-        node = PlanNode(**json.loads(a["definition"]))
-        self._verification(
-            a, None, False, False, node.effect, "INVOCATION", a["inv"], node.params
-        )
+        node = PlanNode.from_dict(json.loads(a["definition"]))
+        measured = self._measure(a, node.effect, node.params)
         with self.store.transaction() as tx:
+            self._verification(
+                tx, a, None, False, False, node.effect, "INVOCATION", a["inv"], measured
+            )
             tx.db.execute("UPDATE attempts SET state='CLOSED' WHERE inv=?", (a["inv"],))
             tx.db.execute(
                 "UPDATE nodes SET state='FAILED' WHERE task=? AND rev=? AND node=?",
@@ -432,12 +464,13 @@ class Driver:
         return (
             (self.inbox is not None and self.inbox.step())
             or self.executor.briefs.revoke_frozen()
+            or self.reconciler.cancel()
             or self.recovery.step()
             or (self.inbox is not None and self.inbox.complete_gap(self.recovery))
             or self.reconciler.step()
-            or self.reconciler.cancel()
             or self.rejected()
             or self.poll()
+            or self.recovery.protections()
             or self.executor.briefs.tick()
             or self.executor.send()
             or self.plan()

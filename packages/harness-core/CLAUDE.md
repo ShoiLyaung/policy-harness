@@ -80,13 +80,12 @@ Core API 与 driver 共享 `Store.open(path)`。提交后用 `Driver.step()` 推
 
 ## 相关文件清单
 
-- [api.py](src/policy_harness/api.py)、[driver.py](src/policy_harness/driver.py)、[plan.py](src/policy_harness/plan.py) 提供宿主调用、驱动与 Planner 票据接口。
+- [api.py](src/policy_harness/api.py)、[driver.py](src/policy_harness/driver.py)、[plan.py](src/policy_harness/plan.py)、[model.py](src/policy_harness/model.py) 提供宿主调用、驱动、Planner 票据接口与共享记录。
 - [sqlite.py](src/policy_harness/store/sqlite.py)、[schema.py](src/policy_harness/store/schema.py) 定义单写者事务、账本投影和持久化记录。
 - [registry.py](src/policy_harness/registry.py)、[resolver.py](src/policy_harness/resolver.py)、[authorization.py](src/policy_harness/authorization.py) 固定能力与权限，并绑定资源、参数、证据和监测子句。
 - [executor.py](src/policy_harness/executor.py)、[briefs.py](src/policy_harness/briefs.py)、[reconcile.py](src/policy_harness/reconcile.py) 管理先存后派、简报生命周期、取消与 D8 查询。
 - [inbox.py](src/policy_harness/inbox.py)、[recovery.py](src/policy_harness/recovery.py)、[budgets.py](src/policy_harness/budgets.py) 摄入中断、核验清除记录，保留发布者游标和同条件重试次数。
 - [context.py](src/policy_harness/context.py)、[evidence.py](src/policy_harness/evidence.py)、[verifier.py](src/policy_harness/verifier.py)、[audit.py](src/policy_harness/audit.py) 绑定实测、核对历史授权并提交四问验证。
-
 - [runtime.py](src/policy_harness/runtime.py) 定义时钟域、误差区间、可恢复的 ID 源与设置。
 - [canonical.py](src/policy_harness/canonical.py) 规范化 JSON，并计算能力卡与阶段简报的摘要。
 - [contracts/registry.py](src/policy_harness/contracts/registry.py) 加载本地契约，解析引用并缓存校验器。

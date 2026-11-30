@@ -31,6 +31,22 @@ class Verifier:
     def intent_satisfied(self, current: bool, measurement: Measurement) -> Truth:
         return self.effect_holds(measurement) if current else "UNKNOWN"
 
+    def checks(
+        self,
+        admission: str | None,
+        execution: Document | None,
+        joined: bool,
+        current: bool,
+        effect: Measurement,
+        intent: Measurement,
+    ) -> dict[str, Truth]:
+        return {
+            "accepted": self.accepted(admission),
+            "terminated": self.terminated(execution, joined),
+            "effect_holds": self.effect_holds(effect),
+            "intent_satisfied": self.intent_satisfied(current, intent),
+        }
+
     def evaluate(
         self,
         *,
@@ -47,12 +63,7 @@ class Verifier:
         intent: Measurement,
         supersedes: str | None = None,
     ) -> Document:
-        checks = {
-            "accepted": self.accepted(admission),
-            "terminated": self.terminated(execution, joined),
-            "effect_holds": self.effect_holds(effect),
-            "intent_satisfied": self.intent_satisfied(current, intent),
-        }
+        checks = self.checks(admission, execution, joined, current, effect, intent)
         verdict = (
             "FAILED"
             if "FALSE" in checks.values()

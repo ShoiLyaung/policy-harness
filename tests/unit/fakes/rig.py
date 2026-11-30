@@ -120,14 +120,20 @@ class Rig:
             self.monitor,
             self.inputs,
             {"monitor.local": "MONITOR", "s0.local": "S0"},
+            baseline_rules=frozenset({"baseline/fall@1"}),
         )
+        for stream in (("monitor.local", self.monitor.boot), ("s0.local", "ctrl.1")):
+            if not self.store.one(
+                "SELECT 1 FROM producer_cursors WHERE producer=? AND boot=?", stream
+            ):
+                self.inbox.register_stream(*stream, baseline=0)
         self.driver.inbox = self.inbox
         self.driver.budgets.policy = DeploymentPolicy(
             {c["schema_digest"]: "sim.rearm" for c in self.cards.values()},
             {"sim.rearm": 1},
             self.world.changes.get,
         )
-        self.api = CoreAPI(self.store)
+        self.api = CoreAPI(self.store, contracts=self.contracts)
 
     def start(self):
         self.driver.planner = self.planner

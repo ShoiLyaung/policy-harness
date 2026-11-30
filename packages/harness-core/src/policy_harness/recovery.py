@@ -9,11 +9,18 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from .canonical import jcs_bytes
+from .contracts.errors import LocalContractError
 from .contracts.operations import Correlation, Valid
-from .evidence import S0AuthorityReader, historical_join
+from .evidence import (
+    S0AuthorityReader,
+    historical_join,
+    matches_history,
+    resource_index,
+)
 from .executor import Executor
 from .model import Document
 from .runtime import Clock, Stamp, is_fresh
+from .s1.port import TransportIOError
 
 
 class AttestationVerifier:
@@ -32,6 +39,12 @@ class AttestationVerifier:
             clearance["execution_id"] != hist["execution_id"]
             or clearance["fault_record_ref"] != hist["record_id"]
             or rid not in clearance["cleared_resource_ids"]
+            or not set(clearance["cleared_resource_ids"])
+            <= {
+                row["resource_id"]
+                for row in hist["resources"]
+                if row["disposition"] == "QUARANTINED"
+            }
             or snap["source"]["id"] != hist["source"]["id"]
             or any(
                 clearance[k] != snap[k]
@@ -76,13 +89,15 @@ class Recovery:
 
     def inspect(self, a: sqlite3.Row, execution: Document) -> bool:
         result = execution["result"]
-        joined = historical_join(execution, self.authority)
         hist = result["evidence"]["controller_summary"]
+        authority_record = self.authority.history(hist["record_id"])
+        joined = matches_history(execution, authority_record)
         inv = json.loads(a["payload"])
         snap = execution["core_evidence"]
         live = (
             snap["availability"] == "AVAILABLE"
             and snap["body_ref"] == inv["body_ref"]
+            and snap["source"]["id"] == hist["source"]["id"]
             and not snap["boot_fenced"]
             and is_fresh(
                 Stamp(**snap["captured_at"]),
@@ -90,17 +105,29 @@ class Recovery:
                 self.executor.clock,
             )
         )
-        rows = {r["resource_id"]: r for r in snap.get("resources", [])} if live else {}
+        rows = resource_index(snap["resources"]) if live else None
         dispositions = {r["resource_id"]: r for r in result["resource_dispositions"]}
-        settled = True
+        scope = (
+            {r["resource_id"] for r in inv["bindings"]}
+            | set(result["acquired_resources"])
+            | set(dispositions)
+        )
+        scope.update(r["resource_id"] for r in hist["resources"])
+        if (
+            authority_record
+            and authority_record["execution_id"] == a["eid"]
+            and authority_record["body_id"] == inv["body_ref"]["body_id"]
+        ):
+            scope.update(r["resource_id"] for r in authority_record["resources"])
+        settled = joined and rows is not None
         with self.store.transaction() as tx:
-            for binding in inv["bindings"]:
-                rid = binding["resource_id"]
+            for rid in sorted(scope):
                 key = (inv["body_ref"]["body_id"], rid, a["eid"])
                 d = dispositions.get(rid)
-                known = joined and (d is not None or not hist["activated"])
+
                 usable = bool(
-                    known
+                    joined
+                    and rows is not None
                     and rid in rows
                     and rows[rid]["stable"] == "TRUE"
                     and not rows[rid]["active_claims"]
@@ -152,11 +179,12 @@ class Recovery:
                                     "record_ref": clearance["record_ref"],
                                 },
                             )
-                    usable = usable and bool(prior or clearance)
+                    usable = usable and clearance is not None
                 if not usable:
                     settled = False
                     changed = tx.db.execute(
-                        "INSERT OR IGNORE INTO resource_fences VALUES(?,?,?)", key
+                        "INSERT OR IGNORE INTO resource_fences(body,rid,cause,cause_type) VALUES(?,?,?,'EXECUTION')",
+                        key,
                     )
                     if changed.rowcount:
                         tx.event(
@@ -166,7 +194,7 @@ class Recovery:
                         )
                 else:
                     tx.db.execute(
-                        "DELETE FROM resource_fences WHERE body=? AND rid=? AND cause=?",
+                        "DELETE FROM resource_fences WHERE body=? AND rid=? AND cause=? AND cause_type='EXECUTION'",
                         key,
                     )
                 if usable and d:
@@ -187,26 +215,6 @@ class Recovery:
                             hist["record_id"],
                         ),
                     )
-                if usable:
-                    for applied in self.store.rows(
-                        "SELECT payload FROM inbox WHERE kind='protection' AND task=?",
-                        (a["task"],),
-                    ):
-                        receipt = json.loads(applied[0])
-                        if (
-                            rid in receipt["scope"]["resource_ids"]
-                            and snap["protection_epoch"] > receipt["protection_epoch"]
-                            and receipt["scope"]["body_id"]
-                            == inv["body_ref"]["body_id"]
-                        ):
-                            tx.db.execute(
-                                "DELETE FROM resource_fences WHERE body=? AND rid=? AND cause=?",
-                                (
-                                    inv["body_ref"]["body_id"],
-                                    rid,
-                                    receipt["protection_id"],
-                                ),
-                            )
             tx.db.execute(
                 "UPDATE attempts SET view=? WHERE inv=?",
                 ("CURRENT" if settled else "QUARANTINED", a["inv"]),
@@ -215,7 +223,8 @@ class Recovery:
 
     def step(self) -> bool:
         a = self.store.one(
-            "SELECT a.*,o.payload FROM attempts a JOIN outbox o USING(inv) WHERE a.view='QUARANTINED' "
+            "SELECT a.*,o.payload FROM attempts a JOIN outbox o USING(inv) WHERE "
+            "(a.view='QUARANTINED' OR EXISTS (SELECT 1 FROM resource_fences WHERE cause_type='EXECUTION' AND cause=a.eid)) "
             "AND a.state IN ('CLOSED','VERIFY') AND a.poll_at<=? ORDER BY a.poll_at LIMIT 1",
             (self.executor.clock.now().t,),
         )
@@ -226,14 +235,99 @@ class Recovery:
             a["eid"], expected=Correlation(invocation_id=a["inv"], **inv["body_ref"])
         )
         with self.store.transaction() as tx:
+            accepted = isinstance(reply, Valid) and tx.apply_execution(a, reply)
+            # Only inspection can settle this read. Keep recovery schedulable across a crash.
             tx.db.execute(
-                "UPDATE attempts SET poll_at=? WHERE inv=?",
+                "UPDATE attempts SET view='QUARANTINED',poll_at=? WHERE inv=?",
                 (self.executor.clock.now().t + 10_000_000, a["inv"]),
             )
-            accepted = isinstance(reply, Valid) and tx.apply_execution(a, reply)
         if accepted and isinstance(reply, Valid):
             self.inspect(a, dict(reply.value))
         return True
+
+    def protections(self) -> bool:
+        """Read the body arbiter directly; a protection can outlive every execution."""
+        now = self.executor.clock.now()
+        first = self.store.one(
+            "SELECT body FROM resource_fences WHERE cause_type='PROTECTION' AND due<=? ORDER BY due,rowid LIMIT 1",
+            (now.t,),
+        )
+        if first is None:
+            return False
+        body = first["body"]
+        fences = self.store.rows(
+            "SELECT rid,cause,task,receipt FROM resource_fences WHERE body=? AND cause_type='PROTECTION' AND due<=?",
+            (body, now.t),
+        )
+        try:
+            snapshot = self.authority.body_evidence(body)
+        except TransportIOError:
+            snapshot = None
+        if snapshot is not None:
+            try:
+                self.executor.resolver.registry.contracts.validate(
+                    "./schemas/common.schema.json#/$defs/CoreEvidence", snapshot
+                )
+            except LocalContractError:
+                snapshot = None
+        rows = None
+        if (
+            snapshot
+            and snapshot["availability"] == "AVAILABLE"
+            and not snapshot["boot_fenced"]
+            and snapshot["body_ref"]["body_id"] == body
+            and is_fresh(
+                Stamp(**snapshot["captured_at"]),
+                self.executor.resolver.age_ms * 1_000_000,
+                self.executor.clock,
+            )
+        ):
+            rows = resource_index(snapshot["resources"])
+        with self.store.transaction() as tx:
+            for fence in fences:
+                args = (body, fence["rid"], fence["cause"])
+                receipt = json.loads(fence["receipt"])
+                row = rows.get(fence["rid"]) if rows is not None else None
+                if (
+                    snapshot
+                    and row
+                    and snapshot["source"]["id"] == receipt["producer"]["id"]
+                    and snapshot["protection_epoch"] > receipt["protection_epoch"]
+                    and row["stable"] == "TRUE"
+                    and not row["active_claims"]
+                    and not row["dependent_execution_ids"]
+                    and fence["cause"] not in row["protection_ids"]
+                    and self._after_application(
+                        snapshot["captured_at"], receipt["applied_at"]
+                    )
+                ):
+                    removed = tx.db.execute(
+                        "DELETE FROM resource_fences WHERE body=? AND rid=? AND cause=? AND cause_type='PROTECTION'",
+                        args,
+                    )
+                    if removed.rowcount:
+                        tx.event(
+                            fence["task"],
+                            "protection_reconciled",
+                            {
+                                "resource_id": fence["rid"],
+                                "protection_id": fence["cause"],
+                                "protection_epoch": snapshot["protection_epoch"],
+                                "measured_state_ref": snapshot["measured_state_ref"],
+                            },
+                        )
+                else:
+                    tx.db.execute(
+                        "UPDATE resource_fences SET due=? WHERE body=? AND rid=? AND cause=? AND cause_type='PROTECTION'",
+                        (self.executor.clock.now().t + 10_000_000, *args),
+                    )
+        return True
+
+    def _after_application(self, measured: Document, applied: Document) -> bool:
+        domain = self.executor.clock.now().clock_domain
+        read = self.executor.clock.bounds(Stamp(**measured), domain)
+        receipt = self.executor.clock.bounds(Stamp(**applied), domain)
+        return read is not None and receipt is not None and read.lower >= receipt.upper
 
     def settled(self, task: str, rev: int) -> bool:
         for a in self.store.rows(
@@ -251,6 +345,11 @@ class Recovery:
                 or not e
                 or "result" not in e
                 or a["view"] != "CURRENT"
+                or self.store.one(
+                    "SELECT 1 FROM resource_fences WHERE cause_type='EXECUTION' AND cause=?",
+                    (a["eid"],),
+                )
+                is not None
             ):
                 return False
             if not historical_join(e, self.authority):

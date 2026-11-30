@@ -18,7 +18,6 @@ class FakeWorld:
         self.held, self.location, self.pose = None, {}, None
         self.occluded = False
         self.observed = 0
-        self.baseline = True
         self.retry_allowed = False
         self.path_clear = True
 
@@ -38,7 +37,6 @@ class FakeWorld:
                 "generic/identified@1": True,
                 "core/path_clear@1": self.path_clear,
                 "generic/reachable@1": True,
-                "generic/contact_evidence_available@2": self.baseline,
                 "generic/retention_valid@1": self.held is not None,
                 "simulation/empty_hand@1": self.held is None,
             }.items()

@@ -15,10 +15,12 @@ class Measurement:
     frame: str
     units: str
     value: Truth
+    valid: bool = True
 
     def usable(self, clock: Clock, age_ms: int) -> bool:
         return bool(
-            self.id
+            self.valid
+            and self.id
             and self.source
             and self.frame
             and self.units

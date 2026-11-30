@@ -1,12 +1,20 @@
 import json
 
 from .canonical import jcs_bytes, sha256_digest
-from .model import Document, RevisionPending, TaskAccepted
+from .contracts.registry import ContractRegistry
+from .model import Document, RevisionPending, TaskAccepted, validate_intent
 from .store import Store
 
 
 class CoreAPI:
-    def __init__(self, store: Store, default_body: str | None = None) -> None:
+    def __init__(
+        self,
+        store: Store,
+        default_body: str | None = None,
+        *,
+        contracts: ContractRegistry | None = None,
+    ) -> None:
+        self.contracts = contracts or ContractRegistry.load()
         self.store = store
         self.default_body = default_body
 
@@ -32,6 +40,7 @@ class CoreAPI:
                 if prior["digest"] != digest:
                     raise ValueError("request ID conflict")
                 return TaskAccepted(prior["task"])
+            validate_intent(intent, self.contracts)
             task = tx.new("task")
             encoded = jcs_bytes(intent)
             tx.db.execute(
@@ -91,7 +100,8 @@ class CoreAPI:
             "fences": [
                 dict(f)
                 for f in self.store.rows(
-                    "SELECT rid,cause FROM resource_fences WHERE body=?", (row["body"],)
+                    "SELECT rid,cause_type,cause FROM resource_fences WHERE body=?",
+                    (row["body"],),
                 )
             ],
         }
@@ -117,6 +127,15 @@ class CoreAPI:
                 )
                 tx.db.execute(
                     "UPDATE outbox SET frozen=1 WHERE inv IN (SELECT inv FROM attempts WHERE task=?)",
+                    (task,),
+                )
+                for a in tx.db.execute(
+                    "SELECT inv,eid FROM attempts WHERE task=? AND eid IS NOT NULL",
+                    (task,),
+                ):
+                    tx.ensure_cancel(a["inv"], a["eid"])
+                tx.db.execute(
+                    "UPDATE resync_checkpoints SET state='CANCELED' WHERE task=? AND state='OPEN'",
                     (task,),
                 )
                 tx.event(task, "cancel_registered", {"request": client_request_id})

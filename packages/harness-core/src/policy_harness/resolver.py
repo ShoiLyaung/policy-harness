@@ -1,8 +1,10 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from .authorization import DeploymentAuthorization
-from .context import Context
+from .context import Context, Measurement
 from .contracts.errors import LocalContractError
+from .evidence import resource_index
 from .model import Document, GapReport
 from .plan import PlanNode
 from .registry import Registry
@@ -14,6 +16,7 @@ class BoundCall:
     card: Document
     invocation: Document
     clauses: list[Document]
+    peers: frozenset[str] = frozenset()
 
 
 def _contact(profile: Document, resource: Document, selector: Document) -> bool:
@@ -130,7 +133,9 @@ class Resolver:
                 )
             ):
                 return blocked("resolver/body_evidence")
-            live = {r["resource_id"]: r for r in snapshot["resources"]}
+            live = resource_index(snapshot["resources"])
+            if live is None:
+                return blocked("resolver/ambiguous_body_evidence")
             for b in bindings:
                 state = live[b["resource_id"]]
                 if state["protection_ids"] or (
@@ -146,12 +151,15 @@ class Resolver:
                         != ctx.roles[args[1]]
                     ):
                         return blocked("resolver/mount")
-                elif pred[
-                    "id"
-                ] == "generic/contact_evidence_available@2" and not _contact(
-                    body, resources[ctx.roles[args[0]]], args[1]
-                ):
-                    return blocked("resolver/contact_channel")
+                elif pred["id"] == "generic/contact_evidence_available@2":
+                    if not _contact(body, resources[ctx.roles[args[0]]], args[1]):
+                        return blocked("resolver/contact_channel")
+                    sample = ctx.proofs.get(pred["id"])
+                    if sample is not None and (
+                        sample.value != "TRUE"
+                        or not sample.usable(self.clock, self.age_ms)
+                    ):
+                        return blocked("resolver/contact_sample")
                 else:
                     proof = ctx.proofs[pred["id"]]
                     if (
@@ -216,6 +224,82 @@ class Resolver:
             return BoundCall(card, inv, clauses)
         except (LookupError, LocalContractError, StopIteration) as exc:
             return blocked(f"resolver/binding: {exc}")
+
+    def compatible(
+        self,
+        ctx: Context,
+        inv: Document,
+        peers: list[Document],
+        measure: Callable[[str, Document], Measurement],
+    ) -> bool:
+        """Match overlapping physical bindings against one approved body combination."""
+        incoming = {(b["resource_id"], b["access"]) for b in inv["bindings"]}
+        active = {
+            (r["resource_id"], c["access"])
+            for r in ctx.snapshot["resources"]
+            for c in r["active_claims"]
+        }
+        for peer in peers:
+            if peer["body_ref"] != inv["body_ref"]:
+                return False
+            active.update((b["resource_id"], b["access"]) for b in peer["bindings"])
+        if not active:
+            return True
+        resources = {r["resource_id"]: r for r in ctx.body["resources"]}
+        used = incoming | active
+        if any(rid not in resources for rid, _ in used):
+            return False
+        axes = {rid: set(resources[rid]["axes"]) for rid, _ in used}
+        writers = {rid for rid, access in used if access in ("DRIVE", "TAKEOVER")}
+        for left, laccess in incoming:
+            for right, raccess in active:
+                if (
+                    laccess in ("DRIVE", "TAKEOVER") or raccess in ("DRIVE", "TAKEOVER")
+                ) and (left == right or axes[left].intersection(axes[right])):
+                    return False
+
+        def relevant(rid: str, access: str) -> bool:
+            if access != "OBSERVE":
+                return True
+            # Only an uncontended shared observation can be omitted. A camera
+            # mounted on a moving or mechanically coupled resource needs approval.
+            resource = resources[rid]
+            domain = resource.get("coupling_domain")
+            return any(
+                resource.get("parent_resource_id") == w
+                or (domain and domain == resources[w].get("coupling_domain"))
+                for w in writers
+            )
+
+        if not any(relevant(*pair) for pair in active) or not any(
+            relevant(*pair) for pair in incoming
+        ):
+            return True
+        scope = {pair for pair in used if relevant(*pair)}
+        for combo in ctx.body["compatible_combinations"]:
+            declared = {(b["resource_id"], b["access"]) for b in combo["bindings"]}
+            if (
+                not declared <= used
+                or {pair for pair in declared if relevant(*pair)} != scope
+            ):
+                continue
+            for pred in combo["conditions"]:
+                sample = ctx.proofs.get(pred["id"]) if not pred["args"] else None
+                if sample is None:
+                    sample = measure(
+                        pred["id"],
+                        {
+                            "args": pred["args"],
+                            "body_ref": inv["body_ref"],
+                            "combination_id": combo["combination_id"],
+                            "bindings": combo["bindings"],
+                        },
+                    )
+                if sample.value != "TRUE" or not sample.usable(self.clock, self.age_ms):
+                    break
+            else:
+                return True
+        return False
 
     def _clause(self, need: Document, inv: Document, ctx: Context) -> Document:
         if need["kind_id"] not in self.authority.clause_kinds:

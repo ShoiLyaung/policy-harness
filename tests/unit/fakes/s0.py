@@ -20,6 +20,9 @@ class FakeS0:
     def history(self, record_ref):
         return deepcopy(self.records.get(record_ref))
 
+    def body_evidence(self, body_id):
+        return self.snapshot() if body_id == self.body_ref["body_id"] else None
+
     def snapshot(self):
         rows = []
         for r in self.profile["resources"]:

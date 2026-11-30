@@ -64,7 +64,7 @@ def test_transport_invariance_exhaustive(rig, op):
         rig.executor.send()
         if op == "cancelExecution":
             rig.api.cancel_task("operator", rig.task, "stop")
-            rig.driver.reconciler.cancel()
+            assert rig.store.one("SELECT state FROM cancel_intents")[0] == "READY"
     step = {
         "createExecution": rig.executor.send,
         "lookupInvocation": rig.driver.reconciler.step,
