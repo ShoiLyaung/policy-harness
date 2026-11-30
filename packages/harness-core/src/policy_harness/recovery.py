@@ -224,7 +224,7 @@ class Recovery:
     def step(self) -> bool:
         a = self.store.one(
             "SELECT a.*,o.payload FROM attempts a JOIN outbox o USING(inv) WHERE "
-            "(a.view='QUARANTINED' OR EXISTS (SELECT 1 FROM resource_fences WHERE cause_type='EXECUTION' AND cause=a.eid)) "
+            "(a.view IN ('UNKNOWN','QUARANTINED') OR EXISTS (SELECT 1 FROM resource_fences WHERE cause_type='EXECUTION' AND cause=a.eid)) "
             "AND a.state IN ('CLOSED','VERIFY') AND a.poll_at<=? ORDER BY a.poll_at LIMIT 1",
             (self.executor.clock.now().t,),
         )

@@ -83,3 +83,17 @@ def rig(tmp_path, contracts, clock, ids):
         yield instance
     finally:
         instance.store.close()
+
+
+@pytest.fixture
+def guarded_client(tmp_path):
+    from functools import partial
+
+    from policy_harness.s1.client import CoreExecutionClient
+    from policy_harness.store import Store
+
+    store = Store.open(tmp_path / "client.sqlite")
+    try:
+        yield partial(CoreExecutionClient, freeze_mutation=store.freeze_mutation)
+    finally:
+        store.close()

@@ -108,8 +108,17 @@ class CoreAPI:
 
     def cancel_task(self, principal: str, task_id: str, client_request_id: str) -> str:
         task = task_id
-        self.query_task(principal, task)
+        if not principal or not client_request_id:
+            raise ValueError("principal and request ID are required")
         with self.store.transaction() as tx:
+            if (
+                self.store.one(
+                    "SELECT 1 FROM tasks WHERE task=? AND principal=?",
+                    (task, principal),
+                )
+                is None
+            ):
+                raise PermissionError("task unavailable")
             prior = self.store.one(
                 "SELECT task FROM client_requests WHERE principal=? AND op='cancel' AND key=?",
                 (principal, client_request_id),
@@ -122,15 +131,18 @@ class CoreAPI:
                     (principal, client_request_id, sha256_digest(task), task),
                 )
                 tx.db.execute(
-                    "UPDATE tasks SET state='CANCEL_REQUESTED' WHERE task=? AND state!='SUCCESS'",
+                    "UPDATE tasks SET state='CANCEL_REQUESTED' WHERE task=? AND state NOT IN "
+                    "('SUCCESS','FAILED','CANCEL_SETTLED','CANCEL_NOT_APPLIED','CANCEL_PARTIALLY_APPLIED')",
                     (task,),
                 )
-                tx.db.execute(
-                    "UPDATE outbox SET frozen=1 WHERE inv IN (SELECT inv FROM attempts WHERE task=?)",
+                for a in self.store.rows(
+                    "SELECT inv FROM attempts WHERE task=? AND state NOT IN ('CLOSED','ABSENT','REJECTED')",
                     (task,),
-                )
+                ):
+                    tx.fence_outbox(task, a["inv"])
+                tx.withdraw_frozen(task)
                 for a in tx.db.execute(
-                    "SELECT inv,eid FROM attempts WHERE task=? AND eid IS NOT NULL",
+                    "SELECT inv,eid FROM attempts WHERE task=? AND eid IS NOT NULL AND state NOT IN ('CLOSED','ABSENT','REJECTED')",
                     (task,),
                 ):
                     tx.ensure_cancel(a["inv"], a["eid"])

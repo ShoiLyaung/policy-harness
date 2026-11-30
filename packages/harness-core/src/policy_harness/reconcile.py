@@ -85,14 +85,15 @@ class Reconciler:
         proven = isinstance(reply, Valid) and self.absence.holds(inv, reply)
         with self.store.transaction() as tx:
             tx.db.execute(
-                "UPDATE attempts SET poll_at=? WHERE inv=?",
+                "UPDATE attempts SET poll_at=? WHERE inv=? AND state IN ('RECONCILING','CREATE_POSSIBLY_SENT')",
                 (self.clock.now().t + self.delay, a["inv"]),
             )
             if isinstance(reply, Valid):
                 tx.apply_lookup(a, reply, proven)
             else:
                 tx.db.execute(
-                    "UPDATE attempts SET view='UNKNOWN' WHERE inv=?", (a["inv"],)
+                    "UPDATE attempts SET view='UNKNOWN' WHERE inv=? AND state IN ('RECONCILING','CREATE_POSSIBLY_SENT')",
+                    (a["inv"],),
                 )
                 tx.event(
                     a["task"],
@@ -101,7 +102,9 @@ class Reconciler:
                 )
         return True
 
-    def cancel(self, *, quarantined_read: bool = False) -> bool:
+    def cancel(
+        self, *, quarantined_read: bool = False, initial_only: bool = False
+    ) -> bool:
         # A quarantine can delay reconciliation, never the first durable stop.
         # Its read lane shares the cancel intent's persisted backoff.
         due_filter = (
@@ -109,20 +112,18 @@ class Reconciler:
             if quarantined_read
             else "(i.state IS NULL OR (i.due<=? AND (i.state='READY' OR (i.state='READ' AND a.view!='QUARANTINED'))))"
         )
+        if initial_only:
+            due_filter = "(i.state IS NULL OR (i.state='READY' AND i.due<=?))"
         a = self.store.one(
-            "SELECT a.*,o.payload,i.key AS cancel_key,i.state AS cancel_state,i.payload AS cancel_payload,i.suppressed "
+            "SELECT a.*,o.payload,i.state AS cancel_state,i.suppressed "
             "FROM attempts a JOIN outbox o USING(inv) LEFT JOIN cancel_intents i USING(inv) "
-            "WHERE a.eid IS NOT NULL AND o.frozen=1 AND "
+            "WHERE a.eid IS NOT NULL AND o.frozen=1 AND (a.state!='CLOSED' OR i.state IN ('READY','READ')) AND "
             + due_filter
-            + " ORDER BY CASE WHEN i.state IS NULL OR i.state='READY' THEN 0 ELSE 1 END,coalesce(i.due,0),a.rowid LIMIT 1",
+            + " ORDER BY CASE WHEN i.state='READY' THEN 0 WHEN i.state IS NULL THEN 1 ELSE 2 END,coalesce(i.due,0),a.rowid LIMIT 1",
             (self.clock.now().t,),
         )
         if a is None:
             return False
-        if a["cancel_key"] is None:
-            with self.store.transaction() as tx:
-                tx.ensure_cancel(a["inv"], a["eid"])
-            return True
         use_read = a["cancel_state"] == "READ"
         inv = json.loads(a["payload"])
         expected = Correlation(invocation_id=a["inv"], **inv["body_ref"])
@@ -130,14 +131,28 @@ class Reconciler:
             reply = self.executor.client.execution(a["eid"], expected=expected)
         else:
             with self.store.transaction() as tx:
-                tx.db.execute(
-                    "UPDATE cancel_intents SET state='READ' WHERE inv=?", (a["inv"],)
-                )
+                tx.ensure_cancel(a["inv"], a["eid"])
+                if not tx.db.execute(
+                    "UPDATE cancel_intents SET state='READ' WHERE inv=? AND state='READY' AND due<=?",
+                    (a["inv"], self.clock.now().t),
+                ).rowcount:
+                    return True
+                intent = tx.db.execute(
+                    "SELECT key,payload FROM cancel_intents WHERE inv=?", (a["inv"],)
+                ).fetchone()
             reply = self.executor.client.cancel(
-                a["eid"], a["cancel_payload"], key=a["cancel_key"], expected=expected
+                a["eid"], intent["payload"], key=intent["key"], expected=expected
             )
             self.executor.cut("after_cancel")
         with self.store.transaction() as tx:
+            if (
+                self.store.one(
+                    "SELECT 1 FROM cancel_intents WHERE inv=? AND state='READ'",
+                    (a["inv"],),
+                )
+                is None
+            ):
+                return True
             state = "READ"
             if isinstance(reply, Valid) and tx.apply_execution(a, reply):
                 record = reply.value
@@ -147,8 +162,10 @@ class Reconciler:
                     else "REGISTERED"
                 )
                 if "result" in record:
+                    if record["cancel"]["state"] in ("NONE", "TOO_LATE"):
+                        state = "NOT_APPLIED"
                     tx.db.execute(
-                        "UPDATE attempts SET state='VERIFY',poll_at=0 WHERE inv=?",
+                        "UPDATE attempts SET state='VERIFY',poll_at=0 WHERE inv=? AND state!='CLOSED'",
                         (a["inv"],),
                     )
             elif not isinstance(reply, Valid):
@@ -163,7 +180,7 @@ class Reconciler:
                 )
                 tx.event(a["task"], "cancel_uncertain", {"invocation_id": a["inv"]})
             tx.db.execute(
-                "UPDATE cancel_intents SET state=?,due=? WHERE inv=?",
+                "UPDATE cancel_intents SET state=?,due=? WHERE inv=? AND state='READ'",
                 (state, self.clock.now().t + self.delay, a["inv"]),
             )
         return True

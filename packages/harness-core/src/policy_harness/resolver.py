@@ -103,6 +103,10 @@ class Resolver:
         profiles = {p["profile_id"] for p in body["s0_profiles"]}
         if not set(card["body_requirements"]["required_profiles"]) <= profiles:
             return blocked("resolver/body_profile")
+        if not set(card["body_requirements"]["resource_kinds"]) <= {
+            r["kind"] for r in body["resources"]
+        }:
+            return blocked("resolver/resource_kind")
         try:
             self.registry.validate_payload(card["parameter_schema"], node.params)
             resources = {r["resource_id"]: r for r in body["resources"]}

@@ -9,9 +9,18 @@ from .scenario.loader import graph, load_case
 from .scenario.vectors import check
 
 
-def fail_phase(rig, example, event_id, receipt_first=False, failure="GRACE_EXPIRED"):
+def fail_phase(
+    rig,
+    example,
+    event_id,
+    receipt_first=False,
+    failure="GRACE_EXPIRED",
+    *,
+    state="DISPATCHED",
+):
     a = rig.store.one(
-        "SELECT a.*,b.payload FROM attempts a JOIN briefs b USING(inv) WHERE a.state='DISPATCHED' ORDER BY a.number DESC LIMIT 1"
+        "SELECT a.*,b.payload FROM attempts a JOIN briefs b USING(inv) WHERE a.state=? ORDER BY a.number DESC LIMIT 1",
+        (state,),
     )
     brief = json.loads(a["payload"])
     event = example("event.required-clause-unarmed-grace-expired")
@@ -196,3 +205,89 @@ def test_retry_budget_disallows_ineligible_failure(rig, example, failure):
     assert rig.store.one("SELECT state FROM rearm_failures")[0] == "DENIED"
     assert not rig.store.one("SELECT used FROM retry_budgets")
     assert len(rig.s0.activations) == 1
+
+
+def test_duplicate_change_evidence_and_idempotent_budget_denial(rig, example):
+    from dataclasses import replace
+
+    from .test_ph_retry_groups import failures
+
+    def zero_budget():
+        budgets = rig.driver.budgets
+        budgets.policy = replace(budgets.policy, limits={"sim.rearm": 0})
+        return budgets
+
+    budgets = zero_budget()
+    first = failures(rig, example, None)
+    row = rig.store.one("SELECT * FROM rearm_failures")
+    rig.clock.advance(rig.driver.poll_ns)
+    msg = changed_observation(rig, row)
+    assert budgets.offer_change(first["event_id"], row["slot"], msg["observation_id"])
+    rig.until(lambda: len(rig.s0.activations) == 2)
+    event, _ = fail_phase(rig, example, "event.second")
+    rig.driver.run_until_idle()
+    release(rig, event)
+    rig.restart()
+    budgets = zero_budget()
+    rig.clock.advance(rig.driver.poll_ns)
+    rig.driver.run_until_idle()
+    assert not budgets.offer_change(
+        event["event_id"], row["slot"], msg["observation_id"]
+    )
+    audit = [
+        e
+        for e in trace(rig.store, rig.task)
+        if e["data"].get("event") == event["event_id"]
+    ]
+    assert all(
+        sum(e["kind"] == kind for e in audit) == 1
+        for kind in ("dispatch_denied", "budget_exhausted")
+    )
+    assert any(
+        e["kind"] == "change_evidence_denied"
+        and e["data"]["reason"] == "duplicate_change_evidence"
+        for e in audit
+    )
+    assert len(rig.s0.activations) == 2
+
+
+@pytest.mark.parametrize("failure", ["UNSUPPORTED", "GRACE_EXPIRED"])
+@pytest.mark.parametrize(
+    "receipt_first", [False, True], ids=["event-first", "receipt-first"]
+)
+def test_failure_during_first_brief_owns_retry(rig, example, failure, receipt_first):
+    rig.s1.auto_finish = False
+    first = rig.start_frozen()
+
+    def interrupt():
+        rig.monitor.on_push = None
+        event, _ = fail_phase(
+            rig, example, "event.first-push", receipt_first, failure, state="FROZEN"
+        )
+        assert rig.inbox.step()
+        release(rig, event)
+
+    rig.monitor.on_push = interrupt
+    rig.world.retry_allowed = True
+    assert rig.executor.send()
+    assert not rig.s0.activations
+    # Keep the other half of the event/receipt pair offline through recovery.
+    remaining = rig.monitor.pending.pop()
+    rig.restart()
+    rig.clock.advance(rig.driver.poll_ns)
+    rig.driver.run_until_idle()
+    assert len(rig.store.rows("SELECT inv FROM attempts")) == 1
+    rig.inbox.ingest(*remaining)
+    rig.clock.advance(rig.driver.poll_ns)
+    rig.driver.run_until_idle()
+    state = rig.store.one(
+        "SELECT state FROM rearm_failures WHERE inv=?", (first["inv"],)
+    )[0]
+    if failure == "UNSUPPORTED":
+        assert state == "DENIED" and not rig.s0.activations
+        assert not rig.store.one("SELECT 1 FROM retry_budgets")
+    else:
+        assert state == "REARMED"
+        assert rig.store.one("SELECT used FROM retry_budgets")[0] == 1
+        assert len(rig.s0.activations) == 1
+        assert rig.s1.inputs[rig.s0.activations[0]]["attempt"] == 2

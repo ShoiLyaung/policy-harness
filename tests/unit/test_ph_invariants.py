@@ -62,3 +62,7 @@ def test_invariant_evidence(invariant):
             "M1 不验证",
             "FakeMonitor → FakeS0" if invariant == "I8" else "FakeS0",
         )
+
+
+def test_invariant_index_complete():
+    assert set(INDEX) == {f"I{n}" for n in range(1, 10)}

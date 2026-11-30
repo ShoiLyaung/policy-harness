@@ -84,7 +84,9 @@ class Rig:
 
     def connect(self):
         self.store = Store.open(self.path, self.ids)
-        self.client = CoreExecutionClient(self.ops, self.s1)
+        self.client = CoreExecutionClient(
+            self.ops, self.s1, freeze_mutation=self.store.freeze_mutation
+        )
         self.registry = Registry(self.contracts)
         assert self.registry.refresh(self.client)
         for kind in self.auth.clause_kinds:
@@ -141,6 +143,13 @@ class Rig:
             "operator", "request", self.intent, body=self.s0.body_ref["body_id"]
         ).task_id
         return self.task
+
+    def start_frozen(self):
+        self.start()
+        self.until(
+            lambda: self.store.one("SELECT 1 FROM attempts WHERE state='FROZEN'")
+        )
+        return self.store.one("SELECT * FROM attempts WHERE state='FROZEN'")
 
     def until(self, predicate, limit=500):
         for _ in range(limit):

@@ -19,8 +19,8 @@ def reply(data):
     return RawReply(200, "application/json", json.dumps(data).encode())
 
 
-def test_parameter_binding(operations, port, example):
-    client = CoreExecutionClient(operations, port)
+def test_parameter_binding(guarded_client, operations, port, example):
+    client = guarded_client(operations, port)
     iv = example("invocation.pick-red-cup")
     eid = "exec.1"
     cancel = {"execution_id": eid, "idempotency_key": "c", "protocol_version": "1.0.0"}
@@ -60,14 +60,14 @@ def test_parameter_binding(operations, port, example):
         (reply({"reason_code": "transport/conflict"}), "schema"),
     ],
 )
-def test_invalid_success(operations, port, raw, reason):
+def test_invalid_success(guarded_client, operations, port, raw, reason):
     port.exchange.return_value = raw
-    failure = CoreExecutionClient(operations, port).health()
+    failure = guarded_client(operations, port).health()
     assert isinstance(failure, UncertainTransport) and failure.reason == reason
 
 
-def test_overlays(operations, port, example):
-    client = CoreExecutionClient(operations, port)
+def test_overlays(guarded_client, operations, port, example):
+    client = guarded_client(operations, port)
     port.exchange.return_value = reply([example("capability.acquire-object"), {}])
     assert client.capabilities().reason == "schema"
     running = example("execution.running")
@@ -102,8 +102,10 @@ def test_overlays(operations, port, example):
         "core_evidence.body_ref",
     ],
 )
-def test_execution_correlations(operations, port, example, operation, field):
-    client = CoreExecutionClient(operations, port)
+def test_execution_correlations(
+    guarded_client, operations, port, example, operation, field
+):
+    client = guarded_client(operations, port)
     record = example("execution.canceled-after-correction")
     eid = record["execution_id"]
     expected = Correlation(invocation_id=record["invocation_id"], **record["body_ref"])
@@ -125,8 +127,8 @@ def test_execution_correlations(operations, port, example, operation, field):
     assert outcome.reason == "correlation"
 
 
-def test_lookup_correlations(operations, port, example):
-    client = CoreExecutionClient(operations, port)
+def test_lookup_correlations(guarded_client, operations, port, example):
+    client = guarded_client(operations, port)
     running = example("execution.running")
     lookup = {
         "protocol_version": "1.0.0",
@@ -152,8 +154,8 @@ def test_decoder_only_construction():
         Valid(object(), b"{}", "getHealth")
 
 
-def test_precision_before_schema(operations, port, example):
-    client = CoreExecutionClient(operations, port)
+def test_precision_before_schema(guarded_client, operations, port, example):
+    client = guarded_client(operations, port)
     token = "0.99999999999999999"
     record = example("execution.running")
     record["revision"] = "token"
@@ -169,8 +171,8 @@ def test_precision_before_schema(operations, port, example):
 
 
 @pytest.mark.parametrize("wrap", [bytearray, memoryview])
-def test_buffers_frozen(operations, port, example, wrap):
-    client = CoreExecutionClient(operations, port)
+def test_buffers_frozen(guarded_client, operations, port, example, wrap):
+    client = guarded_client(operations, port)
     source = bytearray(b"[]")
     port.exchange.return_value = RawReply(200, "application/json", wrap(source))
     outcome = client.capabilities()
@@ -196,9 +198,11 @@ def test_buffers_frozen(operations, port, example, wrap):
         (200, "application/json", None, "json", 200),
     ],
 )
-def test_envelope_failures(operations, port, status, media, body, reason, reported):
+def test_envelope_failures(
+    guarded_client, operations, port, status, media, body, reason, reported
+):
     port.exchange.return_value = RawReply(status, media, body)
-    outcome = CoreExecutionClient(operations, port).capabilities()
+    outcome = guarded_client(operations, port).capabilities()
     assert isinstance(outcome, UncertainTransport)
     assert (outcome.reason, outcome.status, outcome.problem) == (reason, reported, None)
 
@@ -207,7 +211,7 @@ def test_envelope_failures(operations, port, status, media, body, reason, report
     "fault", [RuntimeError("classifier"), {"status": "ABSENT"}, Advice(alert=1)]
 )
 @pytest.mark.parametrize("io", [True, False])
-def test_classifier_failure_is_uncertain(operations, port, fault, io):
+def test_classifier_failure_is_uncertain(guarded_client, operations, port, fault, io):
     policy = Mock(spec=ErrorPolicy)
     if isinstance(fault, Exception):
         policy.classify.side_effect = fault
@@ -217,7 +221,7 @@ def test_classifier_failure_is_uncertain(operations, port, fault, io):
         port.exchange.side_effect = TransportIOError()
     else:
         port.exchange.return_value = RawReply(409, "application/json", b"[]")
-    outcome = CoreExecutionClient(operations, port, policy).capabilities()
+    outcome = guarded_client(operations, port, policy).capabilities()
     assert isinstance(outcome, UncertainTransport)
     assert outcome.reason == ("io" if io else "non_2xx")
     assert type(outcome.advice) is Advice and outcome.advice == Advice(False, True)
@@ -239,21 +243,21 @@ def test_invalid_policy_configuration(key, advice):
         ErrorPolicy({key: advice})
 
 
-def test_port_local_oserror_propagates(operations, port):
+def test_port_local_oserror_propagates(guarded_client, operations, port):
     port.exchange.side_effect = OSError("local failure")
     with pytest.raises(OSError, match="local failure"):
-        CoreExecutionClient(operations, port).health()
+        guarded_client(operations, port).health()
 
 
 @pytest.mark.parametrize("bad", ["RA", b"RA", None, {"RA"}, iter(["RA"])])
-def test_resource_ids_container(operations, port, bad):
+def test_resource_ids_container(guarded_client, operations, port, bad):
     with pytest.raises(LocalContractError):
-        CoreExecutionClient(operations, port).lookup("i", resource_ids=bad)
+        guarded_client(operations, port).lookup("i", resource_ids=bad)
     port.exchange.assert_not_called()
 
 
-def test_ecma_ids_at_each_boundary(operations, port, example):
-    client = CoreExecutionClient(operations, port)
+def test_ecma_ids_at_each_boundary(guarded_client, operations, port, example):
+    client = guarded_client(operations, port)
     iv = example("invocation.pick-red-cup")
     iv["idempotency_key"] = "id\n"
     with pytest.raises(LocalContractError):
@@ -270,8 +274,8 @@ def test_ecma_ids_at_each_boundary(operations, port, example):
     assert client.execution(eid).reason == "schema"
 
 
-def test_plain_mapping_and_encoding_errors(operations, port, example):
-    client = CoreExecutionClient(operations, port)
+def test_plain_mapping_and_encoding_errors(guarded_client, operations, port, example):
+    client = guarded_client(operations, port)
     iv = example("invocation.pick-red-cup")
     cyclic = {}
     cyclic["self"] = cyclic
@@ -289,3 +293,48 @@ def test_plain_mapping_and_encoding_errors(operations, port, example):
         }
     )
     assert isinstance(client.create(MappingProxyType(iv)), Valid)
+
+
+def test_standalone_client_requires_durable_guard(operations, port, tmp_path, example):
+    from policy_harness.store import Store
+
+    with pytest.raises(TypeError):
+        CoreExecutionClient(operations, port)
+    path = tmp_path / "standalone.sqlite"
+    iv = example("invocation.pick-red-cup")
+    port.exchange.return_value = RawReply(503, "text/plain", b"")
+    store = Store.open(path)
+    try:
+        client = CoreExecutionClient(
+            operations, port, freeze_mutation=store.freeze_mutation
+        )
+        client.create(iv)
+    finally:
+        store.close()
+    store = Store.open(path)
+    try:
+        client = CoreExecutionClient(
+            operations, port, freeze_mutation=store.freeze_mutation
+        )
+        with pytest.raises(LocalContractError):
+            client.create({**iv, "attempt": iv["attempt"] + 1})
+        assert port.exchange.call_count == 1
+    finally:
+        store.close()
+
+
+def test_uncommitted_stop_never_reaches_transport(rig):
+    rig.s1.auto_finish = False
+    rig.start_frozen()
+    rig.executor.send()
+    a = rig.store.one("SELECT * FROM attempts")
+    with rig.store.transaction() as tx:
+        tx.ensure_cancel(a["inv"], a["eid"])
+        intent = rig.store.one("SELECT * FROM cancel_intents")
+        with pytest.raises(LocalContractError):
+            rig.client.cancel(a["eid"], intent["payload"], key=intent["key"])
+        tx.db.rollback()
+    assert not rig.store.one("SELECT 1 FROM cancel_intents")
+    assert not rig.s1.cancel_keys and not any(
+        r.op == "cancelExecution" for r in rig.s1.calls
+    )

@@ -156,6 +156,8 @@ class Budgets:
         if not obs:
             return False
         msg = json.loads(obs["payload"])
+        identity = (observation_id, obs["producer"], obs["boot"], obs["seq"])
+        spent = "SELECT 1 FROM condition_changes WHERE observation=? OR (producer,boot,seq)=(?,?,?)"
         witness = self.policy.read_change(msg["payload_ref"])
         expected = {
             "task": row["task"],
@@ -169,34 +171,40 @@ class Budgets:
         if brief_id is not None:
             expected["brief_id"] = brief_id
         at = Stamp(**msg["captured_at"])
-        if (
-            not witness
-            or any(witness.get(k) != v for k, v in expected.items())
-            or msg["source"]["id"] == row["publisher"]
-            or witness.get("before") == witness.get("after")
-            or not definitely_before(
+        valid = (
+            witness is not None
+            and all(witness.get(k) == v for k, v in expected.items())
+            and msg["source"]["id"] != row["publisher"]
+            and witness.get("before") != witness.get("after")
+            and definitely_before(
                 Stamp(**json.loads(row["at"])), at, self.executor.clock
             )
-            or not is_fresh(
+            and is_fresh(
                 at, self.executor.resolver.age_ms * 1_000_000, self.executor.clock
             )
-        ):
-            return False
+        )
         with self.store.transaction() as tx:
             if candidate() is None:
                 return False
-            inserted = tx.db.execute(
-                "INSERT OR IGNORE INTO condition_changes VALUES(?,?,?,?,?)",
-                (
-                    observation_id,
-                    obs["producer"],
-                    obs["boot"],
-                    obs["seq"],
-                    jcs_bytes(witness),
-                ),
-            )
-            if not inserted.rowcount:
+            if self.store.one(spent, identity):
+                tx.event(
+                    row["task"],
+                    "change_evidence_denied",
+                    {
+                        "event": event,
+                        "brief_id": row["brief"],
+                        "slot": slot,
+                        "observation": observation_id,
+                        "reason": "duplicate_change_evidence",
+                    },
+                )
                 return False
+            if not valid:
+                return False
+            tx.db.execute(
+                "INSERT INTO condition_changes VALUES(?,?,?,?,?)",
+                (*identity, jcs_bytes(witness)),
+            )
             tx.db.execute(
                 "UPDATE rearm_failures SET state='CHANGED' WHERE event=? AND brief=? AND slot=?",
                 (event, row["brief"], slot),
@@ -227,7 +235,8 @@ class Budgets:
         eligible = (
             "SELECT t.*,n.definition FROM attempts a JOIN tasks t ON t.task=a.task AND t.rev=a.rev "
             "JOIN nodes n ON (n.task,n.rev,n.node)=(a.task,a.rev,a.node) "
-            "WHERE a.inv=? AND t.state='ACTIVE' AND n.state IN ('WAIT','FAILED') "
+            "WHERE a.inv=? AND t.state='ACTIVE' AND (n.state IN ('WAIT','FAILED') "
+            "OR (a.state='BLOCKED' AND a.eid IS NULL AND n.state IN ('REOBSERVE','READY'))) "
             "AND NOT EXISTS(SELECT 1 FROM node_fences nf WHERE (nf.task,nf.rev,nf.node)=(a.task,a.rev,a.node)) "
             "AND NOT EXISTS(SELECT 1 FROM attempts b WHERE (b.task,b.rev,b.node)=(a.task,a.rev,a.node) AND b.number>a.number)"
         )
@@ -312,6 +321,7 @@ class Budgets:
                     for f in failures
                 )
                 or not isinstance(bound, BoundCall)
+                or self.executor.retry_requires_review(task, node, budgeted=True)
                 or self.executor.fenced(task, bound)
             ):
                 return False

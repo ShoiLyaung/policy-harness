@@ -207,7 +207,9 @@ class Inbox:
                     ),
                 )
         for a in self.store.rows(
-            "SELECT a.*,o.payload,b.id AS brief_id FROM attempts a JOIN outbox o USING(inv) JOIN briefs b USING(inv) JOIN tasks t USING(task) WHERE t.body=?",
+            "SELECT a.*,o.payload,o.frozen,b.id AS brief_id,b.state AS brief_state,"
+            "EXISTS(SELECT 1 FROM brief_deliveries d WHERE d.inv=a.inv AND d.pending=1) AS pending_control "
+            "FROM attempts a JOIN outbox o USING(inv) JOIN briefs b USING(inv) JOIN tasks t USING(task) WHERE t.body=?",
             (body,),
         ):
             if (
@@ -230,12 +232,27 @@ class Inbox:
             protected = kind == "protection" and set(
                 m["scope"]["resource_ids"]
             ).intersection(r["resource_id"] for r in inv["bindings"])
-            if a["state"] in ("CLOSED", "ABSENT", "REJECTED") or not (
-                protected or cited or a["eid"] in handles
-            ):
+            if not (protected or cited or a["eid"] in handles):
                 continue
+            if a["state"] in ("CLOSED", "ABSENT", "REJECTED"):
+                if a["brief_state"] == "ENDED" and not a["pending_control"]:
+                    continue
+                if not protected and m["interrupt"]["disposition"] != "CANCEL_AFFECTED":
+                    continue
+                if a["brief_state"] == "ACTIVE" and not a["frozen"]:
+                    tx.event(
+                        a["task"],
+                        "control_superseded",
+                        {
+                            "invocation_id": a["inv"],
+                            "operation": "END",
+                            "replacement": "REVOKE",
+                        },
+                    )
             if protected or m["interrupt"]["disposition"] == "CANCEL_AFFECTED":
-                tx.db.execute("UPDATE outbox SET frozen=1 WHERE inv=?", (a["inv"],))
+                tx.fence_outbox(a["task"], a["inv"])
+                if a["state"] == "FROZEN":
+                    tx.withdraw_frozen(a["task"], inv=a["inv"])
             else:
                 tx.db.execute(
                     "INSERT OR IGNORE INTO node_fences VALUES(?,?,?,?,?)",
@@ -351,10 +368,11 @@ class Inbox:
         tx.db.execute(
             "INSERT INTO goal_revisions VALUES(?,?,?)", (t["task"], new, payload)
         )
-        tx.db.execute(
-            "UPDATE outbox SET frozen=1 WHERE inv IN (SELECT inv FROM attempts WHERE task=? AND rev=?)",
+        for a in self.store.rows(
+            "SELECT inv FROM attempts WHERE task=? AND rev=?",
             (t["task"], t["rev"]),
-        )
+        ):
+            tx.fence_outbox(t["task"], a["inv"])
         tx.event(
             t["task"],
             "intent_confirmed",
@@ -430,10 +448,8 @@ class Inbox:
                 (cp, task, t["rev"], *key, old, baseline, high_water, processed),
             )
             tx.db.execute("UPDATE tasks SET state='RESYNC' WHERE task=?", (task,))
-            tx.db.execute(
-                "UPDATE outbox SET frozen=1 WHERE inv IN (SELECT inv FROM attempts WHERE task=?)",
-                (task,),
-            )
+            for a in self.store.rows("SELECT inv FROM attempts WHERE task=?", (task,)):
+                tx.fence_outbox(task, a["inv"])
             tx.event(
                 task,
                 "resync_open",

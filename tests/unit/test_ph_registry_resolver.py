@@ -150,3 +150,110 @@ def test_registry_resolver_waits_for_busy_resource(rig):
     rig.s0.claims["RA"].clear()
     rig.until(lambda: rig.s0.activations)
     assert len(rig.s0.activations) == 1
+
+
+@pytest.mark.parametrize(
+    "issue", ["stale", "unknown_domain", "missing_frame", "missing_units"]
+)
+def test_registry_resolver_evidence_gate(rig, monkeypatch, issue):
+    context = rig.world.context
+    rig.clock.advance(300_000_000)
+
+    def damaged(*args):
+        ctx = context(*args)
+        target = ctx.entities["cup.red"]
+        if issue == "stale":
+            target["observed_at"]["t"] = 0
+        elif issue == "unknown_domain":
+            target["observed_at"]["clock_domain"] = "unmapped"
+        else:
+            del target["grounding"]["bbox"][
+                "frame_id" if issue == "missing_frame" else "units"
+            ]
+        return ctx
+
+    monkeypatch.setattr(rig.world, "context", damaged)
+    rig.start()
+    rig.driver.run_until_idle()
+    node = rig.api.query_task("operator", rig.task)["nodes"][0]
+    assert node["state"] == "BLOCKED" and node["gap"]["status"] == "CONDITIONAL"
+    assert not rig.s0.activations and not rig.monitor.messages
+
+
+def test_invalid_plan_does_not_stop_other_tasks(rig):
+    from dataclasses import replace
+
+    from policy_harness.plan import PlanGraph
+
+    pick = rig.planner.graphs[1].nodes[0]
+    bad = rig.start()
+    rig.planner.graphs[1] = PlanGraph((replace(pick, params={}),), pick.id)
+    assert rig.driver.plan() and rig.driver.plan()
+    rig.planner.graphs[1] = PlanGraph((pick,), pick.id)
+    good = rig.api.submit_task(
+        "operator", "good", rig.intent, body=rig.s0.body_ref["body_id"]
+    ).task_id
+    rig.until(lambda: rig.api.query_task("operator", good)["state"] == "SUCCESS")
+    assert rig.api.query_task("operator", bad)["nodes"][0]["state"] == "BLOCKED"
+
+
+@pytest.mark.parametrize("missing", ["resource_kind", "sensor_axis", "selector_axes"])
+def test_required_resource_kind_and_axisless_sensor(rig, missing):
+    from dataclasses import replace
+
+    node = rig.planner.graphs[1].nodes[0]
+    card = deepcopy(rig.cards[node.capability])
+    if missing == "resource_kind":
+        card["body_requirements"]["resource_kinds"].append("TORSO")
+        rig.s0.profile["resources"] = [
+            r for r in rig.s0.profile["resources"] if r["kind"] != "TORSO"
+        ]
+    elif missing == "selector_axes":
+        pred = next(
+            p
+            for p in card["semantics"]["preconditions"]
+            if p["id"] == "generic/contact_evidence_available@2"
+        )
+        del pred["args"][1]["channel_axis_roles"]
+    else:
+        sensor = next(
+            s for s in rig.s0.profile["sensors"] if s["sensor_id"] == "right.hand.force"
+        )
+        del sensor["channels"][0]["axis_id"]
+    card["schema_digest"] = schema_digest(card)
+    rig.registry.register(card)
+    body = rig.s0.body_ref
+    rig.resolver.authority = replace(
+        rig.auth,
+        grants=rig.auth.grants
+        | {(body["body_id"], body["profile_revision"], card["schema_digest"])},
+    )
+    rig.start()
+    rig.driver.run_until_idle()
+    assert rig.api.query_task("operator", rig.task)["nodes"][0]["state"] == "BLOCKED"
+    assert not rig.s0.activations and not rig.monitor.messages
+
+
+@pytest.mark.parametrize(
+    "access,problem",
+    [("DEPEND", "missing"), ("TAKEOVER", "missing"), ("TAKEOVER", "dependent")],
+)
+def test_handoff_rejects_unusable_token(rig, access, problem):
+    from policy_harness.plan import PlanNode
+
+    rig.start()
+    rig.until(lambda: rig.api.query_task("operator", rig.task)["state"] == "SUCCESS")
+    if problem == "missing":
+        # The controller has a live token, but Core has no recorded handoff.
+        with rig.store.transaction() as tx:
+            tx.db.execute("DELETE FROM handoffs WHERE rid='RH'")
+    else:
+        rig.s0.claims["RH"] = [
+            {"execution_id": "reader", "access": "DEPEND", "generation": 10}
+        ]
+    cap = "tvla.move_payload" if access == "DEPEND" else "sim.release_to_support"
+    node = PlanNode(
+        "use", cap, {"target_id": "cup.red", "destination_id": "shelf"}, "sim/carried@1"
+    )
+    task = rig.store.one("SELECT * FROM tasks")
+    assert isinstance(rig.executor.resolve(task, node), GapReport)

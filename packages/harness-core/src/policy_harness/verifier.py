@@ -13,7 +13,12 @@ class Verifier:
         return "FALSE" if status == "REJECTED" else "UNKNOWN"
 
     def terminated(self, execution: Document | None, joined: bool) -> Truth:
-        if execution is None or not joined or not execution.get("result"):
+        if (
+            execution is None
+            or not joined
+            or not execution.get("result")
+            or execution["cancel"]["state"] == "ACCEPTED"
+        ):
             return "UNKNOWN"
         return (
             "TRUE"
@@ -82,7 +87,15 @@ class Verifier:
                 {
                     "predicate": {"id": predicate, "args": []},
                     "value": checks["effect_holds"],
-                    "evidence_refs": list(dict.fromkeys((effect.id, intent.id))),
+                    "evidence_refs": list(
+                        dict.fromkeys(
+                            m.id
+                            for m in (effect, intent)
+                            if m.usable(self.clock, self.age_ms)
+                        )
+                    )
+                    if checks["effect_holds"] != "UNKNOWN"
+                    else [],
                 }
             ],
             "verdict": verdict,

@@ -17,7 +17,9 @@ from .model import Document, GapReport
 from .plan import PlanGraph, Planner, PlanNode, Snapshot
 from .reconcile import Reconciler
 from .recovery import Recovery
-from .store.sqlite import Tx
+from .runtime import Stamp, is_fresh
+from .s1.port import TransportIOError
+from .store.sqlite import Tx, cancel_evidence
 from .verifier import Verifier
 
 
@@ -40,6 +42,9 @@ class Driver:
         )
         self.inbox: Inbox | None = None
         self.tickets: dict[tuple[str, int], Future[PlanGraph]] = {}
+        self._last_control_attempt = executor.briefs.control_attempts
+        self._retry_lane = 0
+        self._history_retry_at: dict[tuple[str, int], int] = {}
 
         with self.store.transaction() as tx:
             tx.db.execute(
@@ -132,6 +137,8 @@ class Driver:
                     ):
                         continue
                     with self.store.transaction() as tx:
+                        if self.executor.retry_requires_review(t, n):
+                            continue
                         tx.db.execute(
                             "UPDATE nodes SET state='READY' WHERE task=? AND rev=? AND node=? AND state='REOBSERVE'",
                             (t["task"], t["rev"], n.id),
@@ -202,7 +209,7 @@ class Driver:
         )
         with self.store.transaction() as tx:
             tx.db.execute(
-                "UPDATE attempts SET poll_at=? WHERE inv=?",
+                "UPDATE attempts SET poll_at=? WHERE inv=? AND state='DISPATCHED'",
                 (self.clock.now().t + self.poll_ns, a["inv"]),
             )
             if isinstance(result, Valid):
@@ -210,7 +217,7 @@ class Driver:
                     execution = result.value
                     if "result" in execution:
                         tx.db.execute(
-                            "UPDATE attempts SET state='VERIFY',poll_at=0 WHERE inv=?",
+                            "UPDATE attempts SET state='VERIFY',poll_at=0 WHERE inv=? AND state='DISPATCHED'",
                             (a["inv"],),
                         )
                         tx.db.execute(
@@ -226,9 +233,36 @@ class Driver:
                         tx.db.execute(
                             "INSERT OR IGNORE INTO resume_checks VALUES(?)", (a["inv"],)
                         )
+                        live = execution["core_evidence"]
+                        if (
+                            execution["state"] in ("ADMITTED", "RUNNING")
+                            and execution["cancel"]["state"] == "NONE"
+                            and live["availability"] == "AVAILABLE"
+                            and live["protection_epoch"]
+                            > inv["safety"]["expected_protection_epoch"]
+                            and is_fresh(
+                                Stamp(**live["captured_at"]),
+                                self.verifier.age_ms * 1_000_000,
+                                self.clock,
+                            )
+                            and tx.fence_outbox(a["task"], a["inv"])
+                        ):
+                            tx.db.execute(
+                                "UPDATE nodes SET state='BLOCKED' WHERE task=? AND rev=? AND node=? AND state='WAIT'",
+                                (a["task"], a["rev"], a["node"]),
+                            )
+                            tx.event(
+                                a["task"],
+                                "dispatch_denied",
+                                {
+                                    "invocation_id": a["inv"],
+                                    "reason": "protection_epoch_changed",
+                                },
+                            )
             else:
                 tx.db.execute(
-                    "UPDATE attempts SET view='UNKNOWN' WHERE inv=?", (a["inv"],)
+                    "UPDATE attempts SET view='UNKNOWN' WHERE inv=? AND state='DISPATCHED' AND view!='QUARANTINED'",
+                    (a["inv"],),
                 )
         self.executor.cut("after_execution_ingest")
         return True
@@ -461,24 +495,75 @@ class Driver:
         return True
 
     def step(self) -> bool:
-        return (
-            (self.inbox is not None and self.inbox.step())
-            or self.executor.briefs.revoke_frozen()
-            or self.reconciler.cancel()
-            or self.recovery.step()
-            or (self.inbox is not None and self.inbox.complete_gap(self.recovery))
-            or self.reconciler.step()
-            or self.rejected()
-            or self.poll()
-            or self.recovery.protections()
-            or self.executor.briefs.tick()
-            or self.executor.send()
-            or self.plan()
-            or self.verify()
-            or self.reevaluate()
-            or self.budgets.step()
-            or self.graph()
+        if self.inbox is not None and self.inbox.step():
+            return True
+        briefs = self.executor.briefs
+        after_control = self._last_control_attempt != briefs.control_attempts
+        if after_control:
+            self._last_control_attempt = briefs.control_attempts
+            if self.reconciler.cancel(initial_only=True):
+                return True
+        if briefs.revoke_frozen(retries=not after_control):
+            return True
+
+        lanes = (
+            self.reconciler.cancel,
+            self.recovery.step,
+            lambda: self.inbox is not None and self.inbox.complete_gap(self.recovery),
+            self.reconciler.step,
+            self.rejected,
+            self.poll,
+            self.recovery.protections,
+            briefs.tick,
+            self.finalize_cancel,
+            self.executor.send,
+            self.plan,
+            self.verify,
+            self.reevaluate,
+            self.budgets.step,
+            self.graph,
         )
+        # At a slow driver cadence a failed push can be due on every turn.
+        # Share those turns with every ready lane, including ordinary verification.
+        retry_due = (
+            after_control
+            and self.store.one(
+                "SELECT 1 FROM brief_deliveries WHERE pending=1 AND retry_at BETWEEN 1 AND ? LIMIT 1",
+                (self.clock.now().t,),
+            )
+            is not None
+        )
+        start = self._retry_lane if retry_due else 0
+        for offset in range(len(lanes)):
+            index = (start + offset) % len(lanes)
+            if lanes[index]():
+                if retry_due:
+                    self._retry_lane = (index + 1) % len(lanes)
+                return True
+        return after_control and briefs.revoke_frozen()
+
+    def finalize_cancel(self) -> bool:
+        for task, rev in self.store.rows(
+            "SELECT task,rev FROM tasks WHERE state='CANCEL_REQUESTED' ORDER BY rowid"
+        ):
+            key = (task, rev)
+            if self.clock.now().t < self._history_retry_at.get(key, 0):
+                continue
+            self._history_retry_at.pop(key, None)
+            evidence = cancel_evidence(self.store.db, task, rev)
+            if evidence is None:
+                continue
+            records = (json.loads(raw) for raw in evidence)
+            try:
+                joined = all(historical_join(r, self.authority) for r in records)
+            except TransportIOError:
+                self._history_retry_at[key] = self.clock.now().t + self.poll_ns
+                continue
+            if joined:
+                with self.store.transaction() as tx:
+                    if tx.project_cancel(task, rev, evidence):
+                        return True
+        return False
 
     def run_until_idle(self, max_steps: int = 1000) -> None:
         for _ in range(max_steps):

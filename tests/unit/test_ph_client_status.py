@@ -7,7 +7,6 @@ from policy_harness.contracts.operations import (
     UncertainTransport,
     Valid,
 )
-from policy_harness.s1.client import CoreExecutionClient
 from policy_harness.s1.port import RawReply
 
 
@@ -17,16 +16,16 @@ from policy_harness.s1.port import RawReply
 @pytest.mark.parametrize(
     "success_body", [False, True], ids=["problem", "correlated-success"]
 )
-def test_all_non_success_statuses(operations, port, example, suppress, success_body):
+def test_all_non_success_statuses(
+    guarded_client, operations, port, example, suppress, success_body
+):
     statuses = (*range(100, 200), *range(300, 600))
     rules = {
         (op, status): Advice(True, True)
         for op in operations.specs
         for status in statuses
     }
-    client = CoreExecutionClient(
-        operations, port, ErrorPolicy(rules) if suppress else None
-    )
+    client = guarded_client(operations, port, ErrorPolicy(rules) if suppress else None)
     iv = example("invocation.pick-red-cup")
     execution = example("execution.running")
     eid = execution["execution_id"]

@@ -254,3 +254,50 @@ def test_scn_f02c_live_refresh(rig, scenarios_dir, example):
     )
     labels = check(case, "F02c", rig.monitor.local_audit)
     assert set(labels.values()) == {"M1 不验证"}
+    rig.s1.auto_finish = True
+    rig.until(lambda: rig.api.query_task("operator", rig.task)["state"] == "SUCCESS")
+    assert all(
+        m["phase"]["invocation_id"] != red["phase"]["invocation_id"]
+        for m in rig.monitor.messages[offset:]
+    )
+
+
+def test_revision_two_cancel_excludes_revision_one_outcome(rig, scenarios_dir, example):
+    from .test_ph_reconcile import lost
+
+    start_red(rig, scenarios_dir)
+    red = next(iter(rig.s1.executions))
+    correction(rig, example)
+    rig.until(
+        lambda: rig.store.one("SELECT 1 FROM attempts WHERE eid IS NOT NULL AND rev=2")
+    )
+    blue = rig.store.one("SELECT eid FROM attempts WHERE rev=2")[0]
+    rig.s1.finish(blue)
+    rig.api.cancel_task("operator", rig.task, "new-revision-stop")
+    rig.s1.faults["cancelExecution"].append(("before", lost()))
+    rig.driver.run_until_idle()
+    rig.clock.advance(rig.driver.poll_ns)
+    rig.driver.run_until_idle()
+    assert rig.s1.executions[red]["cancel"]["state"] == "COMPLETED"
+    expected = {
+        "revision": 2,
+        "state": "CANCEL_NOT_APPLIED",
+        "outcomes": ["NOT_APPLIED"],
+    }
+    assert rig.api.query_task("operator", rig.task)["state"] == expected["state"]
+    audit = trace(rig.store, rig.task)
+    assert any(
+        e["kind"] == "execution_read" and e["data"]["execution_id"] == red
+        for e in audit
+    )
+    assert [e["data"] for e in audit if e["kind"] == "cancel_finalized"][-1] == expected
+    with rig.store.transaction() as tx:
+        tx.db.execute(
+            "UPDATE tasks SET state='CANCEL_PARTIALLY_APPLIED' WHERE task=?",
+            (rig.task,),
+        )
+    rig.restart()
+    assert rig.api.query_task("operator", rig.task)["state"] == expected["state"]
+    assert [
+        e["data"] for e in trace(rig.store, rig.task) if e["kind"] == "cancel_finalized"
+    ][-1] == expected

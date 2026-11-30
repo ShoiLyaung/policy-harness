@@ -54,7 +54,9 @@ class Executor:
         )
         self.cut = cut
 
-    def resolve(self, task: sqlite3.Row, node: PlanNode) -> BoundCall | GapReport:
+    def resolve(
+        self, task: sqlite3.Row, node: PlanNode, *, exclude_inv: str = ""
+    ) -> BoundCall | GapReport:
         intent = json.loads(task["intent"])
         ctx = self.world.context(task["body"], task["task"], task["rev"], intent)
         if ctx.body.get("body_id") != task["body"]:
@@ -83,7 +85,8 @@ class Executor:
                         task["body"],
                     )
             active = self.store.rows(
-                "SELECT a.inv,o.payload " + _ACTIVE_CALLS, (task["body"],)
+                "SELECT a.inv,o.payload " + _ACTIVE_CALLS + " AND a.inv!=?",
+                (task["body"], exclude_inv),
             )
             if not self.resolver.compatible(
                 ctx,
@@ -102,20 +105,25 @@ class Executor:
             bound = replace(bound, peers=frozenset(r["inv"] for r in active))
         return bound
 
-    def fenced(self, task: sqlite3.Row, bound: BoundCall) -> bool:
+    def fenced(
+        self, task: sqlite3.Row, bound: BoundCall, *, exclude_inv: str = ""
+    ) -> bool:
         scope = {r["resource_id"] for r in bound.invocation["bindings"]}
-        peers = self.store.rows("SELECT a.inv " + _ACTIVE_CALLS, (task["body"],))
+        peers = self.store.rows(
+            "SELECT a.inv " + _ACTIVE_CALLS + " AND a.inv!=?",
+            (task["body"], exclude_inv),
+        )
         if {row["inv"] for row in peers} != bound.peers:
             return True
         pending = self.store.rows(
             "SELECT a.eid,o.payload FROM attempts a JOIN outbox o USING(inv) JOIN tasks t USING(task) "
             "LEFT JOIN execution_revisions e ON e.eid=a.eid AND e.revision=a.latest "
-            "WHERE t.body=? AND (a.state IN ('RECONCILING','CREATE_POSSIBLY_SENT') "
+            "WHERE t.body=? AND a.inv!=? AND (a.state IN ('RECONCILING','CREATE_POSSIBLY_SENT') "
             "OR (a.state IN ('DISPATCHED','VERIFY') AND (o.frozen=1 OR a.view='UNKNOWN' "
             "OR json_extract(CAST(e.payload AS TEXT),'$.cancel.state') IN ('ACCEPTED','COMPLETED') "
             "OR json_extract(CAST(e.payload AS TEXT),'$.state')='STOPPING') AND a.view!='QUARANTINED') "
             "OR (a.view='QUARANTINED' AND NOT EXISTS (SELECT 1 FROM resource_fences f WHERE f.cause_type='EXECUTION' AND f.cause=a.eid)))",
-            (task["body"],),
+            (task["body"], exclude_inv),
         )
         for row in pending:
             held = {b["resource_id"] for b in json.loads(row["payload"])["bindings"]}
@@ -137,6 +145,58 @@ class Executor:
                 return True
         return False
 
+    def retry_requires_review(
+        self, task: sqlite3.Row, node: PlanNode, *, budgeted: bool = False
+    ) -> bool:
+        last = self.store.one(
+            "SELECT a.inv,a.state,o.frozen,b.id FROM attempts a JOIN outbox o USING(inv) JOIN briefs b USING(inv) "
+            "WHERE a.task=? AND a.rev=? AND a.node=? ORDER BY a.number DESC LIMIT 1",
+            (task["task"], task["rev"], node.id),
+        )
+        if last is None or last["state"] != "BLOCKED" or not last["frozen"]:
+            return False
+        # Receipts can arrive first. Once a brief was sent, retain the hold until
+        # its event identifies whether this phase or only its resources were affected.
+        scope = (task["task"], last["inv"], task["body"])
+        causes = """
+            WITH causes AS (
+                SELECT json_extract(CAST(payload AS TEXT), '$.cause') AS uid
+                FROM task_events WHERE task=? AND kind='interrupt_fence'
+                AND json_extract(CAST(payload AS TEXT), '$.invocation_id')=?
+            )
+            SELECT 1 FROM causes JOIN inbox i USING(uid)
+            WHERE json_extract(CAST(i.payload AS TEXT), '$.scope.body_id')=?
+        """
+        unpaired_receipt = self.store.one(
+            causes
+            + """
+            AND i.kind='protection'
+            AND EXISTS(SELECT 1 FROM brief_deliveries d WHERE d.inv=?
+                       AND json_type(CAST(d.message AS TEXT), '$.operation') IS NULL)
+            AND NOT EXISTS(SELECT 1 FROM inbox m WHERE m.kind='interrupt' AND m.task=i.task
+                AND m.uid=json_extract(CAST(i.payload AS TEXT), '$.event_ref')
+                AND coalesce(json_extract(CAST(m.payload AS TEXT), '$.protection_ref'),i.uid)=i.uid)
+            LIMIT 1""",
+            (*scope, last["inv"]),
+        )
+        if unpaired_receipt:
+            return True
+        # Only the budget reviewer may advance a phase with a processed clause failure.
+        return (
+            self.store.one(
+                causes
+                + """
+            AND i.kind='interrupt' AND json_extract(CAST(i.payload AS TEXT), '$.interrupt.disposition')='CANCEL_AFFECTED'
+            AND EXISTS(SELECT 1 FROM json_each(CAST(i.payload AS TEXT), '$.detection.phase_contexts') c
+                       WHERE json_extract(c.value, '$.brief_id')=? AND json_extract(c.value, '$.task_id')=?)
+            AND NOT (? AND i.processed=1 AND EXISTS(SELECT 1 FROM rearm_failures f
+                     WHERE f.inv=? AND f.event=i.uid AND f.publisher=i.producer))
+            LIMIT 1""",
+                (*scope, last["id"], task["task"], budgeted, last["inv"]),
+            )
+            is not None
+        )
+
     def prepare(
         self,
         task: sqlite3.Row,
@@ -147,9 +207,12 @@ class Executor:
         args = (task["task"], task["rev"], node.id)
         with self.store.transaction() as tx:
             current = self.store.one(
-                "SELECT state FROM tasks WHERE task=? AND rev=?", args[:2]
+                "SELECT 1 FROM tasks t JOIN nodes n USING(task,rev) WHERE t.task=? AND t.rev=? "
+                "AND n.node=? AND t.state='ACTIVE' AND n.state='READY' "
+                "AND NOT EXISTS(SELECT 1 FROM node_fences f WHERE (f.task,f.rev,f.node)=(n.task,n.rev,n.node))",
+                args,
             )
-            if not current or current[0] != "ACTIVE":
+            if current is None or self.retry_requires_review(task, node):
                 return False
             if isinstance(bound, GapReport):
                 tx.db.execute(
@@ -230,62 +293,25 @@ class Executor:
         )
         if a is None:
             return False
-        self.briefs.deliver(a)
+        inv = json.loads(a["payload"])
+        deadline = Stamp(**inv["start_deadline"])
+        send_create = self.client.prepare_create(
+            a["payload"], key=inv["idempotency_key"]
+        )
+        lease = self.briefs.deliver(a)
         self.cut("after_brief_push")
+        if lease is not None and not definitely_before(
+            self.clock.now(), lease, self.clock
+        ):
+            lease = self.briefs.deliver(a)
         task = self.store.one("SELECT * FROM tasks WHERE task=?", (a["task"],))
         assert task is not None
-        bound = self.resolve(task, PlanNode.from_dict(json.loads(a["definition"])))
-        inv = json.loads(a["payload"])
+        node = PlanNode.from_dict(json.loads(a["definition"]))
+        bound = self.resolve(task, node)
+        # The writer transaction orders the handoff with cancellation on every connection.
         with self.store.transaction() as tx:
-            frozen = tx.db.execute(
-                "SELECT frozen FROM outbox WHERE inv=?", (a["inv"],)
-            ).fetchone()[0]
-            current = self.store.one(
-                "SELECT rev,state FROM tasks WHERE task=?", (a["task"],)
-            )
-            if (
-                current is None
-                or current["rev"] != a["rev"]
-                or current["state"] != "ACTIVE"
-                or task["rev"] != a["rev"]
-                or task["state"] != "ACTIVE"
-                or frozen
-                or self.store.one(
-                    "SELECT 1 FROM node_fences WHERE task=? AND rev=? AND node=?",
-                    (a["task"], a["rev"], a["node"]),
-                )
-                is not None
-                or isinstance(bound, GapReport)
-                or self.fenced(task, bound)
-                or bound.invocation["body_ref"] != inv["body_ref"]
-                or any(
-                    grounding(bound.invocation[k]) != grounding(inv[k])
-                    for k in ("targets", "forbidden_targets")
-                )
-                or bound.invocation["safety"] != inv["safety"]
-                or bound.invocation["bindings"] != inv["bindings"]
-                or bound.invocation.get("handoff_refs") != inv.get("handoff_refs")
-                or bound.invocation["capability_ref"] != inv["capability_ref"]
-                or any(
-                    not is_fresh(
-                        Stamp(**e["observed_at"]),
-                        self.resolver.age_ms * 1_000_000,
-                        self.clock,
-                    )
-                    for e in inv["targets"] + inv["forbidden_targets"]
-                )
-                or not definitely_before(
-                    self.clock.now(), Stamp(**inv["start_deadline"]), self.clock
-                )
-            ):
-                tx.db.execute(
-                    "UPDATE attempts SET state='BLOCKED' WHERE inv=?", (a["inv"],)
-                )
-                tx.db.execute(
-                    "UPDATE nodes SET state='REOBSERVE' WHERE task=? AND rev=? AND node=? AND state='WAIT'",
-                    (a["task"], a["rev"], a["node"]),
-                )
-                tx.event(a["task"], "dispatch_denied", {"invocation_id": a["inv"]})
+            if not self._send_allowed(task, a, inv, bound, lease):
+                self._withdraw(tx, a)
                 return True
             tx.db.execute(
                 "UPDATE attempts SET state='CREATE_POSSIBLY_SENT' WHERE inv=?",
@@ -293,20 +319,119 @@ class Executor:
             )
             tx.event(a["task"], "create_send", inv)
         self.cut("after_send_intent")
-        reply = self.client.create(a["payload"], key=inv["idempotency_key"])
+        if not definitely_before(self.clock.now(), deadline, self.clock):
+            with self.store.transaction() as tx:
+                self._withdraw(tx, a, after_handoff=True)
+            return True
+        if lease is not None and not definitely_before(
+            self.clock.now(), lease, self.clock
+        ):
+            try:
+                lease = self.briefs.deliver(a)
+            except OSError:
+                # The local writer still knows this create never reached transport.
+                with self.store.transaction() as tx:
+                    self._withdraw(tx, a, after_handoff=True)
+                raise
+            bound = self.resolve(task, node, exclude_inv=a["inv"])
+            with self.store.transaction() as tx:
+                if not self._send_allowed(
+                    task, a, inv, bound, lease, after_handoff=True
+                ):
+                    self._withdraw(tx, a, after_handoff=True)
+                    return True
+        now = self.clock.now()
+        if lease is None or not (
+            definitely_before(now, lease, self.clock)
+            and definitely_before(now, deadline, self.clock)
+        ):
+            with self.store.transaction() as tx:
+                self._withdraw(tx, a, after_handoff=True)
+            return True
+        reply = send_create()
         self.cut("after_create")
         with self.store.transaction() as tx:
             if isinstance(reply, Valid):
                 tx.apply_admission(a, reply)
             else:
-                tx.db.execute(
-                    "UPDATE attempts SET state='RECONCILING',view='UNKNOWN' WHERE inv=?",
+                changed = tx.db.execute(
+                    "UPDATE attempts SET state='RECONCILING',view='UNKNOWN' WHERE inv=? "
+                    "AND state='CREATE_POSSIBLY_SENT' AND admission IS NULL",
                     (a["inv"],),
                 )
                 tx.event(
                     a["task"],
-                    "transport_unknown",
+                    "transport_unknown" if changed.rowcount else "late_create_reply",
                     {"invocation_id": a["inv"], "reason": reply.reason},
                 )
             self.cut("before_admission_commit")
         return True
+
+    def _send_allowed(
+        self,
+        task: sqlite3.Row,
+        a: sqlite3.Row,
+        inv: Document,
+        bound: BoundCall | GapReport,
+        lease: Stamp | None,
+        *,
+        after_handoff: bool = False,
+    ) -> bool:
+        current = self.store.one(
+            "SELECT 1 FROM tasks t JOIN attempts a USING(task,rev) JOIN outbox o USING(inv) "
+            "WHERE a.inv=? AND t.state='ACTIVE' AND o.frozen=0 AND a.state=? "
+            "AND NOT EXISTS(SELECT 1 FROM node_fences f WHERE (f.task,f.rev,f.node)=(a.task,a.rev,a.node))",
+            (a["inv"], "CREATE_POSSIBLY_SENT" if after_handoff else "FROZEN"),
+        )
+        return (
+            current is not None
+            and task["rev"] == a["rev"]
+            and task["state"] == "ACTIVE"
+            and isinstance(bound, BoundCall)
+            and not self.fenced(
+                task, bound, exclude_inv=a["inv"] if after_handoff else ""
+            )
+            and all(
+                bound.invocation.get(k) == inv.get(k)
+                for k in (
+                    "body_ref",
+                    "safety",
+                    "bindings",
+                    "handoff_refs",
+                    "capability_ref",
+                )
+            )
+            and all(
+                grounding(bound.invocation[k]) == grounding(inv[k])
+                for k in ("targets", "forbidden_targets")
+            )
+            and all(
+                is_fresh(
+                    Stamp(**e["observed_at"]),
+                    self.resolver.age_ms * 1_000_000,
+                    self.clock,
+                )
+                for e in inv["targets"] + inv["forbidden_targets"]
+            )
+            and lease is not None
+            and bool(definitely_before(self.clock.now(), lease, self.clock))
+            and bool(
+                definitely_before(
+                    self.clock.now(), Stamp(**inv["start_deadline"]), self.clock
+                )
+            )
+        )
+
+    def _withdraw(self, tx: Tx, a: sqlite3.Row, *, after_handoff: bool = False) -> None:
+        if not tx.db.execute(
+            "UPDATE attempts SET state='BLOCKED' WHERE inv=? AND state=? AND eid IS NULL",
+            (a["inv"], "CREATE_POSSIBLY_SENT" if after_handoff else "FROZEN"),
+        ).rowcount:
+            return
+        tx.db.execute(
+            "UPDATE nodes SET state='REOBSERVE' WHERE task=? AND rev=? AND node=? AND state='WAIT'",
+            (a["task"], a["rev"], a["node"]),
+        )
+        tx.event(a["task"], "dispatch_denied", {"invocation_id": a["inv"]})
+        if after_handoff:
+            tx.event(a["task"], "withdrawn_unsent", {"invocation_id": a["inv"]})

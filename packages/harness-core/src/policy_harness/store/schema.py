@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS attempts(
  inv TEXT PRIMARY KEY, task TEXT NOT NULL, rev INTEGER NOT NULL, node TEXT NOT NULL, number INTEGER NOT NULL,
  state TEXT NOT NULL, view TEXT NOT NULL DEFAULT 'CURRENT', admission TEXT, eid TEXT UNIQUE,
  poll_at INTEGER NOT NULL DEFAULT 0, latest INTEGER, verified INTEGER NOT NULL DEFAULT 0,
+ body_version INTEGER NOT NULL DEFAULT 0,
  UNIQUE(task,rev,node,number), FOREIGN KEY(task,rev,node) REFERENCES nodes);
 CREATE TABLE IF NOT EXISTS card_pins(digest TEXT PRIMARY KEY,card BLOB NOT NULL,closure BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS handoffs(body TEXT,profile TEXT,rid TEXT,controller INTEGER,generation INTEGER,token TEXT,source TEXT,
@@ -40,7 +41,10 @@ CREATE TABLE IF NOT EXISTS outbox(inv TEXT PRIMARY KEY REFERENCES attempts, key 
 CREATE TABLE IF NOT EXISTS briefs(inv TEXT PRIMARY KEY REFERENCES attempts, id TEXT UNIQUE NOT NULL,
  payload BLOB NOT NULL, due INTEGER NOT NULL, state TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS brief_deliveries(seq INTEGER PRIMARY KEY AUTOINCREMENT,
- inv TEXT REFERENCES attempts, message BLOB);
+ inv TEXT REFERENCES attempts, message BLOB, pending INTEGER NOT NULL DEFAULT 0,
+ retry_at INTEGER NOT NULL DEFAULT 0, retry_clock TEXT);
+CREATE TABLE IF NOT EXISTS mutation_requests(
+ op TEXT, key TEXT, inv TEXT UNIQUE, payload BLOB NOT NULL, PRIMARY KEY(op,key));
 CREATE TABLE IF NOT EXISTS cancel_intents(inv TEXT PRIMARY KEY REFERENCES attempts,key TEXT UNIQUE NOT NULL,
  payload BLOB NOT NULL,state TEXT NOT NULL,due INTEGER NOT NULL,suppressed INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS execution_revisions(eid TEXT, revision INTEGER, payload BLOB NOT NULL,
@@ -83,6 +87,37 @@ def rekey_records(db: sqlite3.Connection) -> None:
     """Rekey existing failure and fence rows from their recorded brief or receipt."""
     db.execute("BEGIN IMMEDIATE")
     try:
+        if not db.execute(
+            "SELECT 1 FROM pragma_table_info('brief_deliveries') WHERE name='pending'"
+        ).fetchone():
+            db.execute(
+                "ALTER TABLE brief_deliveries ADD COLUMN pending INTEGER NOT NULL DEFAULT 0"
+            )
+            # An old control may have committed just before the process lost its push.
+            db.execute(
+                "UPDATE brief_deliveries SET pending=1 WHERE seq IN ("
+                "SELECT max(d.seq) FROM brief_deliveries d JOIN briefs b USING(inv) "
+                "WHERE b.state='ENDED' GROUP BY d.inv)"
+            )
+        db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS pending_control ON brief_deliveries(inv) WHERE pending=1"
+        )
+        if not db.execute(
+            "SELECT 1 FROM pragma_table_info('brief_deliveries') WHERE name='retry_at'"
+        ).fetchone():
+            db.execute(
+                "ALTER TABLE brief_deliveries ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0"
+            )
+        if not db.execute(
+            "SELECT 1 FROM pragma_table_info('brief_deliveries') WHERE name='retry_clock'"
+        ).fetchone():
+            db.execute("ALTER TABLE brief_deliveries ADD COLUMN retry_clock TEXT")
+        if not db.execute(
+            "SELECT 1 FROM pragma_table_info('attempts') WHERE name='body_version'"
+        ).fetchone():
+            db.execute(
+                "ALTER TABLE attempts ADD COLUMN body_version INTEGER NOT NULL DEFAULT 0"
+            )
         if not db.execute(
             "SELECT 1 FROM pragma_table_info('rearm_failures') WHERE name='brief'"
         ).fetchone():

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, Literal, TypedDict
 
 from ..contracts.errors import LocalContractError
@@ -71,15 +71,20 @@ class Execution(_ExecutionFields):
 
 
 class CoreExecutionClient:
+    """Use the same durable mutation guard for a client's retries and restarts."""
+
     def __init__(
         self,
         operations: Operations,
         transport: S1Transport,
         policy: ErrorPolicy | None = None,
+        *,
+        freeze_mutation: Callable[[PreparedRequest], PreparedRequest],
     ) -> None:
         self.operations = operations
         self.transport = transport
         self.policy = ErrorPolicy() if policy is None else policy
+        self.freeze_mutation = freeze_mutation
 
     def _exchange(self, request: PreparedRequest) -> Valid[Any] | UncertainTransport:
         try:
@@ -103,12 +108,22 @@ class CoreExecutionClient:
         key: str | None = None,
         expected: Correlation = NO_BINDING,
     ) -> Valid[AdmissionRecord] | UncertainTransport:
+        return self.prepare_create(frozen, key=key, expected=expected)()
+
+    def prepare_create(
+        self,
+        frozen: bytes | bytearray | memoryview | Mapping[str, object],
+        *,
+        key: str | None = None,
+        expected: Correlation = NO_BINDING,
+    ) -> Callable[[], Valid[AdmissionRecord] | UncertainTransport]:
+        """Validate and durably bind the exact request before timing its transport handoff."""
         headers = {} if key is None else {"Idempotency-Key": key}
-        return self._exchange(
-            self.operations.prepare(
-                "createExecution", headers=headers, body=frozen, expected=expected
-            )
+        request = self.operations.prepare(
+            "createExecution", headers=headers, body=frozen, expected=expected
         )
+        prepared = self.freeze_mutation(request)
+        return lambda: self._exchange(prepared)
 
     def lookup(
         self,
@@ -155,12 +170,11 @@ class CoreExecutionClient:
         expected: Correlation = NO_BINDING,
     ) -> Valid[Execution] | UncertainTransport:
         headers = {"Idempotency-Key": key}
-        return self._exchange(
-            self.operations.prepare(
-                "cancelExecution",
-                path={"id": execution_id},
-                headers=headers,
-                body=frozen,
-                expected=expected,
-            )
+        request = self.operations.prepare(
+            "cancelExecution",
+            path={"id": execution_id},
+            headers=headers,
+            body=frozen,
+            expected=expected,
         )
+        return self._exchange(self.freeze_mutation(request))

@@ -5,7 +5,6 @@ import pytest
 from policy_harness.contracts.errors import ContractConfigError
 from policy_harness.contracts.operations import Valid
 from policy_harness.contracts.registry import ContractRegistry
-from policy_harness.s1.client import CoreExecutionClient
 from policy_harness.s1.port import RawReply
 
 
@@ -31,8 +30,8 @@ def test_registry_precedence(contracts, monkeypatch, tmp_path):
     assert ContractRegistry.load(contracts).root == contracts
 
 
-def test_applicable_operation_examples(contracts, operations, port):
-    client = CoreExecutionClient(operations, port)
+def test_applicable_operation_examples(guarded_client, contracts, operations, port):
+    client = guarded_client(operations, port)
     for path in sorted((contracts / "examples").glob("execution.*.json")):
         record = json.loads(path.read_bytes())
         port.exchange.return_value = RawReply(
