@@ -29,6 +29,18 @@ def test_stream_keeps_ready_node_live(rig, example):
     assert len(rig.s0.activations) == 1 and rig.monitor.pending
 
 
+def test_interrupt_behind_observation_batch_fences_before_send(rig, example):
+    rig.start_frozen()
+    enqueue(rig, example("observation.utterance-new-request"), 50)
+    event = example("event.baseline-fall-idle")
+    event["scope"]["task_id"] = rig.task
+    rig.monitor.publish(rig.task, event)
+    for _ in range(3):
+        rig.driver.step()
+    assert rig.store.one("SELECT 1 FROM resource_fences WHERE rid='*'")
+    assert not rig.s0.activations
+
+
 def test_continuous_pull_observations_yield_without_an_empty_poll(rig, example):
     rig.start()
     packet = example("observation.utterance-new-request")
