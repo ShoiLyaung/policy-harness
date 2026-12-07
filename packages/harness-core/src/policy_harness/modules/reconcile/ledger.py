@@ -11,6 +11,7 @@ from ...model import Document
 from ...runtime import Clock, Stamp, definitely_before, is_fresh
 from ...s1.client import InvocationLookup
 from ...store.sqlite import Tx
+from .cancel import CancelProjection
 
 
 class AbsenceProof:
@@ -126,16 +127,11 @@ def apply_lookup(
     tx.save_body(a["inv"], value["core_evidence"])
 
 
-class Reconciler:
+class Reconciler(CancelProjection):
     apply_lookup = staticmethod(apply_lookup)
 
     def __init__(self, services: Services) -> None:
-        self.services = services
-        self.store, self.clock, self.delay = (
-            services.store,
-            services.clock,
-            services.config.poll_ns,
-        )
+        super().__init__(services)
         self.absence = AbsenceProof(self.clock, services.config.age_ms)
 
     def step(self) -> bool:

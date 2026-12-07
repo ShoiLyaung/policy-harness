@@ -2,6 +2,7 @@ import json
 
 import pytest
 from policy_harness.audit import trace
+from policy_harness.contracts.errors import LocalContractError
 from policy_harness.contracts.operations import Valid
 from policy_harness.s1.port import RawReply
 
@@ -63,6 +64,80 @@ def test_reconcile_pending_and_rejected(rig):
     assert not rig.s0.activations
 
 
+@pytest.mark.parametrize("terminal_first", [False, True], ids=["accepted", "too-late"])
+def test_reconcile_idempotent_create_and_cancel(rig, terminal_first):
+    rig.s1.auto_finish = False
+    rig.start_frozen()
+    rig.dispatch.send()
+    iid = rig.s0.activations[0]
+    inv = rig.s1.inputs[iid]
+    eid = rig.s1.ledger[iid]["execution_id"]
+    assert isinstance(rig.client.create(inv, key=inv["idempotency_key"]), Valid)
+    rig.restart()
+    assert (
+        rig.client.create(
+            json.dumps(inv, indent=2).encode(), key=inv["idempotency_key"]
+        ).value
+        == rig.s1.ledger[iid]
+    )
+    creates = [r for r in rig.s1.calls if r.op == "createExecution"]
+    assert len(creates) == 3
+    assert all(
+        r.body == creates[0].body
+        and r.headers["idempotency-key"] == inv["idempotency_key"]
+        for r in creates
+    )
+    count = len(rig.s1.calls)
+    for field in ("idempotency_key", "invocation_id"):
+        with pytest.raises(LocalContractError):
+            rig.client.create({**inv, field: "other"})
+    assert len(rig.s1.calls) == count and len(rig.s0.activations) == 1
+    if terminal_first:
+        rig.s1.finish(eid)
+
+    def cancel(k, **changes):
+        return rig.client.cancel(
+            eid,
+            {
+                "protocol_version": "1.0.0",
+                "execution_id": eid,
+                "idempotency_key": k,
+                **changes,
+            },
+            key=k,
+        ).value["cancel"]
+
+    winner = cancel("first")
+    rig.restart()
+    rig.clock.advance(1)
+    assert cancel("second") == cancel("first") == winner
+    assert winner["state"] == ("TOO_LATE" if terminal_first else "ACCEPTED")
+    cancels = [r for r in rig.s1.calls if r.op == "cancelExecution"]
+    assert len(cancels) == 3 and cancels[0].body == cancels[-1].body
+    assert (
+        cancels[0].headers["idempotency-key"]
+        == cancels[-1].headers["idempotency-key"]
+        == "first"
+    )
+    count = len(rig.s1.calls)
+    with pytest.raises(LocalContractError):
+        cancel("first", reason_code="user/changed")
+    assert len(rig.s1.calls) == count
+    if not terminal_first:
+        assert rig.client.execution(eid).value["cancel"]["state"] == "COMPLETED"
+        assert cancel("third")["accepted_at"] == winner["accepted_at"]
+
+
+def test_reconcile_too_late(rig):
+    task = rig.start()
+    rig.until(lambda: rig.api.query_task("operator", task)["state"] == "SUCCESS")
+    eid = next(iter(rig.s1.executions))
+    body = {"protocol_version": "1.0.0", "execution_id": eid, "idempotency_key": "late"}
+    assert (
+        rig.client.cancel(eid, body, key="late").value["cancel"]["state"] == "TOO_LATE"
+    )
+
+
 @pytest.mark.parametrize(
     "reply",
     [
@@ -118,6 +193,38 @@ def test_store_preserves_execution_mapping(rig, op):
         else:
             rig.reconcile.apply_lookup(tx, stale, reply, False)
     assert rig.store.one("SELECT eid FROM attempts")[0] == eid
+
+
+@pytest.mark.parametrize("reply_kind", ["admission", "lookup", "older-get"])
+def test_late_reply_preserves_terminal_ledger(rig, reply_kind):
+    rig.s1.auto_finish = False
+    stale = rig.start_frozen()
+    rig.dispatch.send()
+    admitted = rig.store.one("SELECT * FROM attempts")
+    inv, eid = admitted["inv"], admitted["eid"]
+    admission = rig.client.create(rig.s1.inputs[inv])
+    lookup = rig.client.lookup(inv)
+    early = rig.client.execution(eid)
+    rig.api.cancel_task("operator", rig.task, "stop")
+    rig.driver.run_until_idle()
+    rig.until(lambda: rig.store.one("SELECT state FROM attempts")[0] == "CLOSED")
+    current = rig.store.one("SELECT * FROM attempts")
+    record = rig.store.execution(current)
+    assert record["cancel"]["state"] == "COMPLETED"
+    with rig.store.transaction() as tx:
+        if reply_kind == "admission":
+            tx.apply_admission(stale, admission)
+        elif reply_kind == "lookup":
+            rig.reconcile.apply_lookup(tx, stale, lookup, False)
+        else:
+            assert not tx.apply_execution(admitted, early)
+    updated = rig.store.one("SELECT * FROM attempts")
+    assert (updated["state"], updated["latest"], updated["view"]) == (
+        "CLOSED",
+        current["latest"],
+        current["view"],
+    )
+    assert rig.store.execution(updated) == record
 
 
 def test_late_create_cannot_change_final_rejection(rig):

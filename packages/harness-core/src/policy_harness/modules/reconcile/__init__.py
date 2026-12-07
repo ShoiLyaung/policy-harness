@@ -1,14 +1,19 @@
 from collections.abc import Callable
 
 from ...kernel import (
+    CancelSettlement,
     HarnessModule,
     Registrar,
     Services,
     lane,
 )
 from ...model import Document
-from ...ports import PendingScope
+from ...ports import (
+    PendingScope,
+    TerminalLedgerObserved,
+)
 from ...runtime import Key
+from .cancel import on_terminal
 from .ledger import Reconciler
 
 __all__ = ["module"]
@@ -18,6 +23,7 @@ ReconcileHandle = Key[Reconciler]("reconcile.handle")
 
 
 def bind_connection(registrar: Registrar) -> None:
+    registrar.subscribe(TerminalLedgerObserved, 30, on_terminal)
     registrar.query(
         PendingScope,
         lambda db, k: db.rows(
@@ -36,6 +42,7 @@ def bind(services: Services, registrar: Registrar) -> None:
     reconciler = Reconciler(services)
     reconciler.absence.excludes_prior = services.bindings.get(AbsencePolicy, None)
     services.bindings.provide(ReconcileHandle, reconciler)
+    services.bindings.provide(CancelSettlement, reconciler.finalize_cancel)
     registrar.lanes.append(lane("reconcile.lookup", 130, reconciler.step))
 
 
