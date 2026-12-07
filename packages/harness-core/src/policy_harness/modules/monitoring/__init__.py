@@ -9,5 +9,6 @@ def module() -> HarnessModule:
         20,
         phases,
         phase_migrations,
+        bind_connection=briefs.bind_connection,
         bind=briefs.bind,
     )
