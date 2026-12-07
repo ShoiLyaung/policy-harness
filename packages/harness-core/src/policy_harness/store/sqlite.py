@@ -280,9 +280,9 @@ class Store(ConnectionView):
         assembly: Assembly | None = None,
     ) -> Store:
         if assembly is None:
-            from .schema import core_schema
+            from ..harness import passive_assembly
 
-            assembly = Assembly((), core_schema())
+            assembly = passive_assembly()
         return cls.connect(path, ids, assembly)
 
     @classmethod
