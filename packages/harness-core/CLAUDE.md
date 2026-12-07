@@ -15,7 +15,7 @@ S2 中与宿主无关的核心，Python 导入名 `policy_harness`，采用 src 
 
 ## 当前状态
 
-M0 提供可安装的类型化 Python 包、时钟与 ID 源、RFC 8785 摘要、契约注册表，以及带进程内传输端口的 S1 客户端。M1 在单活 driver 上执行计划图；SQLite 保存任务与修订、冻结的调用和简报、游标、对账证据及预算。
+基础层提供可安装的类型化 Python 包、时钟与 ID 源、RFC 8785 摘要、契约注册表，以及带进程内传输端口的 S1 客户端。内核（标签 `kernel-v1`）在单活 driver 上独立跑通 plan → act → verify → replan：静态绑定、冻结派发、四问验证、内核发出的取消，以及失败或复验用尽后的有预算重规划。五个模块在此之上补全注册表与解析、Monitor 协同、中断、对账与恢复。SQLite 保存任务与修订、冻结的调用和简报、游标、对账证据及预算。
 
 ## 入口与启动
 
@@ -90,6 +90,18 @@ ingress 先摄入并封锁中断。pre 只处理取消、撤回等减少活动�
 模块工厂返回不可变的 DDL、迁移和绑定入口。连接级查询、订阅和修复在迁移前注册，主动 driver 的 lane、guard 和提交后钩子在绑定服务时注册。宿主的第二个连接只运行连接级修复。
 可选端口与运行时服务通过 `Services.bindings` 注入。`SnapshotBuilder` 构造 Planner 输入，`ProgressPolicy` 在验证事务中决定节点与任务的进度跃迁。
 EXPANDABLE 的递归展开属于后续骨架更新，当前由 graph lane 按屏障语义处理。
+节点失败，或 UNKNOWN 超出持久复验预算（`unknown_reverifies`）时，默认 `ProgressPolicy` 调用 `Replan`：同一事务封锁该修订、为在途兄弟登记取消，再进入下一修订的 PLANNING。失败类重规划受 `max_replans` 限制，用户纠正不计入。Planner 快照带最近 `feedback_window` 条验证、重规划原因与 `CandidateCapabilities` 的答案；Planner 可返回 `Halt` 结束任务。
+取消请求由内核持久化并在 pre 阶段发送，宿主取消与重规划共用这条路径；只有内核时取消可结算到 CANCEL_SETTLED，`CancelSettlement` 允许模块提供更细的终局。
+
+| 模块 | 设计章节 | 职责 | 开发线 |
+|---|---|---|---|
+| resolver | §6 | 实时注册表、候选资格、资源绑定与派发授权；回答候选能力查询 | `module/resolver` |
+| monitoring | §7、§10 | 阶段简报的冻结、先推后派、刷新与 END/REVOKE；有界的同条件重布防 | `module/monitoring` |
+| interrupts | §7 | 观测与事件摄入、中断封锁与受影响执行的取消、回放缺口与重同步、用户纠正 | `module/interrupts` |
+| reconcile | §7、§10 | 回执丢失时的账本查询、取消结算投影、重开修复 | `module/reconcile` |
+| recovery | §7 | 按 S0 认证历史结清资源、凭签名回执逐项解封 | `module/recovery` |
+
+后续模块 `planner`、`context`、`memory` 经 `SnapshotBuilder`、`ProgressPolicy`、`Replan` 与 `CandidateCapabilities` 接入。分支、文件归属与新增模块的步骤见 [开发工作流](../../.context/prefs/workflow.md)。
 
 ## 相关文件清单
 
@@ -114,6 +126,8 @@ EXPANDABLE 的递归展开属于后续骨架更新，当前由 graph lane 按屏
 - [core-execution HTTP 绑定](../../contracts/v1/openapi.yaml)
 
 ## 变更记录 (Changelog)
+
+- 2026-12-08：重组为内核加五个模块；内核闭合重规划环并发出取消，briefs 与 budgets 合并为 monitoring，测试按 core、kernel、modules、integration 分层。
 
 - 2026-11-30：完成 M1 进程内闭环及 A01/A02 仿真向量，覆盖掉回包、重启、冻结、逐资源恢复和重试预算。
 

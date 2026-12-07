@@ -26,12 +26,13 @@ S2 的调度、证据提交与恢复边界见 [Harness Core 设计](docs/harness
 
 Policy Harness 是三层架构中 System 2（S2）的实现仓。S2 由宿主 Adapter、Harness Core 和可替换的基础模型组成：Core 理解意图、规划分解、委派子任务、验证物理效果并决定恢复；S1 策略服务在受理范围内执行局部策略；S0 管理本地实时控制与写权限；外部 Monitor 提供观测并在需要复核时发出中断。系统边界以总仓 `README.md` 为准。
 
-本仓发布 Policy Interface Protocol v1 的公共契约，并提供独立契约测试与 Harness Core 的 M1 进程内执行闭环。
+本仓发布 Policy Interface Protocol v1 的公共契约，并提供独立契约测试与 Harness Core 的进程内实现：一个可独立运行 plan → act → verify → replan 的内核，加上五个可选模块。
 
 - `contracts/v1/`：18 个 JSON Schema 2020-12 对象定义、28 个协议示例，以及 `core-execution` 的 OpenAPI 3.1 绑定（`1.0.0-alpha`，报文 `protocol_version: 1.0.0`）。
 - `tests/contract/`：pytest 契约套件，验证 Schema、示例与 HTTP 绑定自洽，并检查 Schema 无法表达的跨对象联结。
 - `docs/`：协议 v1 草案与 Harness Core 设计。
-- `packages/harness-core/` 提供离线契约校验、摘要、时钟与进程内 S1 客户端；`tests/unit/` 覆盖这些实现。宿主 Adapter 仍为占位。
+- `packages/harness-core/` 提供离线契约校验、摘要、时钟、进程内 S1 客户端、内核（标签 `kernel-v1`）与 resolver、monitoring、interrupts、reconcile、recovery 五个模块；`tests/unit/` 按 core、kernel、modules、integration 分层覆盖。宿主 Adapter 仍为占位。
+- 开发采用「内核 + 模块分支」模型，分支、文件归属与流程见 [开发工作流](.context/prefs/workflow.md)。
 
 ## 架构总览
 
@@ -91,7 +92,7 @@ graph TD
 
 | 路径 | 类型 | 语言与格式 | 职责 | 状态 | 文档 |
 |---|---|---|---|---|---|
-| `packages/harness-core/` | 实现包 | Python，src 布局，包名 `policy_harness` | S2 Harness Core | M1 已实现 Core API、SQLite outbox、对账与恢复 | [harness-core](packages/harness-core/CLAUDE.md) |
+| `packages/harness-core/` | 实现包 | Python，src 布局，包名 `policy_harness` | S2 Harness Core | 内核 `kernel-v1` 与五个模块，模块各有 `module/<name>` 开发线 | [harness-core](packages/harness-core/CLAUDE.md) |
 | `adapters/codex-mcp/`、`adapters/dsh-plugin/` | 宿主 Adapter | 未定，可按宿主独立选择 | 宿主请求到 Core API 的映射 | 占位，仅 `.gitkeep` | [adapters](adapters/CLAUDE.md) |
 | `contracts/v1/schemas/` | 公共契约 | JSON Schema 2020-12 | 18 个对象定义，分组见下表 | 受总仓登记约束：不在本仓直接修改，也不新建文件 | [common.schema.json](contracts/v1/schemas/common.schema.json) |
 | `contracts/v1/examples/` | 公共契约 | JSON | 28 个两端共用的协议示例，命名为 `<schema>.<场景>.json` | 同上 | [execution.running.json](contracts/v1/examples/execution.running.json) |
@@ -134,7 +135,7 @@ git diff --check && git diff --cached --check
 
 ## 测试策略
 
-M1 通过 Core API、确定性 driver 与独立的 S1、S0、Monitor 替身执行 A01/A02。场景从 `PH_SCENARIOS_DIR` 或总仓默认目录读取。向量报告按记录和偏序列出 S2 负责的断言与本地控制侧的模拟输入。查看 `tests/unit/integration/test_ph_invariants.py` 中的不变量测试索引。
+实现测试按归属分层：`tests/unit/core/` 覆盖基础层，`tests/unit/kernel/` 以 `modules=()` 覆盖内核闭环，`tests/unit/modules/<name>/` 覆盖单个模块，`tests/unit/integration/` 放需要多个模块同时在场的场景与不变量。集成测试通过 Core API、确定性 driver 与独立的 S1、S0、Monitor 替身执行 A01/A02。场景从 `PH_SCENARIOS_DIR` 或总仓默认目录读取。向量报告按记录和偏序列出 S2 负责的断言与本地控制侧的模拟输入。查看 `tests/unit/integration/test_ph_invariants.py` 中的不变量测试索引。
 
 - 公共契约套件独立运行，细节见 [契约测试模块](tests/contract/CLAUDE.md)。
 - Schema 负责单对象形状；按 ID 的唯一性、集合相等、账本联结、摘要与签名、时钟比较等由测试代码以“独立消费方”方式实现，并配大量变异负例。
@@ -167,12 +168,25 @@ M1 通过 Core API、确定性 driver 与独立的 S1、S0、Monitor 替身执�
 - 新增 Markdown 链接时只写指向真实文件的相对路径，锚点按目标标题 slug 书写。
 - 实现 Harness Core 时，以 [Harness Core 设计](docs/harness-design.md) 的决策图节点与 Core API 为骨架，以[协议 v1](docs/protocol-v1.md) 的不变量 I1–I9 为验收依据。
 - 模型选择与调用预算按上文「验证」末尾引用的规则执行。
+- 模块分支只改自己的包、测试与测试替身；内核改动从 `main` 切 `feature/kernel-<topic>`。归属与流程见 [开发工作流](.context/prefs/workflow.md)。
 
 ## 扫描覆盖与缺口
 
 - 初始化扫描时已跟踪文件 71 个。全文或主要段落已读 15 个；18 个 Schema 只抽取了 `$id` 与顶层 `$defs`；28 个示例、3 个旧版 fixture 与 7 个 `.gitkeep` 只记录路径。
-- 缺口：真实传输与宿主集成属后续里程碑；两个 Adapter 与顶层 `examples/` 为空；未绑定 `prediction`、`body-modes`、`monitor-events` 的 HTTP；协议遗留问题中具体 HTTP 状态码尚未固定。
+- 缺口：LLM Planner 与 Tool Interface、EXPANDABLE 递归展开、Context Manager 与 Memory 尚未实现，计划作为 `planner`、`context`、`memory` 模块接入内核锚点；真实传输与宿主集成属后续里程碑；两个 Adapter 与顶层 `examples/` 为空；未绑定 `prediction`、`body-modes`、`monitor-events` 的 HTTP；协议遗留问题中具体 HTTP 状态码尚未固定。
 
 ## 变更记录 (Changelog)
 
+- 2026-12-08：Harness Core 重组为内核（`kernel-v1`）加 resolver、monitoring、interrupts、reconcile、recovery 五个模块，内核闭合重规划环并自行发出取消；提交历史按「契约 → 基础层 → 内核 → 模块分支 → 合并」重排。启用 `.context/` 管理开发工作流、编码规范与决策历史。
+
 - 2026-11-29 04:31:40：初始化扫描。原「设计依据」「契约变更」「验证」三节原样保留；在其后追加项目概览、架构总览、模块结构图、模块索引、运行与开发、测试策略、编码规范、AI 使用指引与扫描覆盖；新建 [adapters](adapters/CLAUDE.md)、[harness-core](packages/harness-core/CLAUDE.md)、[contract](tests/contract/CLAUDE.md) 三份模块文档。
+
+## .context 项目上下文
+
+> 项目使用 `.context/` 管理开发决策上下文。
+
+- 编码规范：`.context/prefs/coding-style.md`
+- 工作流规则：`.context/prefs/workflow.md`
+- 决策历史：`.context/history/commits.md`
+
+**规则**：修改代码前必读 prefs/，做决策时按 workflow.md 规则记录日志。
