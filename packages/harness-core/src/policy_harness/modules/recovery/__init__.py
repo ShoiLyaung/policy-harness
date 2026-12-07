@@ -1,8 +1,14 @@
-"""Settle resources against S0 terminal history and keep unresolved resources fenced."""
+"""Fence resources using authenticated terminal history and independently signed clearances."""
 
+import base64
 import json
 import sqlite3
+from collections.abc import Mapping
 
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from ...canonical import jcs_bytes
 from ...contracts.errors import LocalContractError
 from ...contracts.operations import Correlation, Valid
 from ...evidence import (
@@ -15,6 +21,7 @@ from ...kernel import (
     Inspect,
     OpenHook,
     Registrar,
+    SchemaFragment,
     Services,
     Settled,
     lane,
@@ -28,11 +35,70 @@ from ...ports import (
     ReadView,
     ResourceAccounted,
 )
-from ...runtime import Stamp, is_fresh
+from ...runtime import Clock, Key, Stamp, is_fresh
 from ...s1.port import TransportIOError
 from ...store.sqlite import Tx
 
 __all__ = ["module"]
+
+
+class AttestationVerifier:
+    def __init__(self, keys: Mapping[tuple[str, str], Ed25519PublicKey]) -> None:
+        self.keys = dict(keys)
+
+    def covers(
+        self,
+        snap: Document,
+        clearance: Document,
+        hist: Document,
+        rid: str,
+        clock: Clock,
+    ) -> bool:
+        if (
+            clearance["execution_id"] != hist["execution_id"]
+            or clearance["fault_record_ref"] != hist["record_id"]
+            or rid not in clearance["cleared_resource_ids"]
+            or not set(clearance["cleared_resource_ids"])
+            <= {
+                row["resource_id"]
+                for row in hist["resources"]
+                if row["disposition"] == "QUARANTINED"
+            }
+            or snap["source"]["id"] != hist["source"]["id"]
+            or any(
+                clearance[k] != snap[k]
+                for k in ("controller_epoch", "protection_epoch")
+            )
+        ):
+            return False
+        key = self.keys.get((snap["body_ref"]["body_id"], snap["source"]["id"]))
+        if key is None:
+            return False
+        signed = {
+            "body_ref": snap["body_ref"],
+            "source": snap["source"],
+            "clearance": {k: v for k, v in clearance.items() if k != "attestation"},
+        }
+        try:
+            key.verify(
+                base64.b64decode(
+                    clearance["attestation"], altchars=b"-_", validate=True
+                ),
+                jcs_bytes(signed),
+            )
+        except (InvalidSignature, ValueError):
+            return False
+        domain = clock.now().clock_domain
+        fault = clock.bounds(Stamp(**hist["captured_at"]), domain)
+        applied = clock.bounds(Stamp(**clearance["cleared_at"]), domain)
+        measured = clock.bounds(Stamp(**snap["captured_at"]), domain)
+        return (
+            fault is not None
+            and applied is not None
+            and measured is not None
+            and fault.upper <= applied.lower
+            and applied.upper <= measured.lower
+        )
 
 
 class Recovery:
@@ -42,6 +108,7 @@ class Recovery:
             services.store,
             services.ports.authority,
         )
+        self.attest = AttestationVerifier({})
 
     def inspect(self, a: sqlite3.Row, execution: Document) -> bool:
         result = execution["result"]
@@ -89,8 +156,53 @@ class Recovery:
                     and not rows[rid]["active_claims"]
                     and not rows[rid]["dependent_execution_ids"]
                     and not rows[rid]["protection_ids"]
-                    and (d is None or d["disposition"] != "QUARANTINED")
                 )
+                fault = d is not None and d["disposition"] == "QUARANTINED"
+                if fault:
+                    prior = self.store.one(
+                        "SELECT record FROM clearances WHERE eid=? AND fault=? AND rid=? AND controller=? AND protection=?",
+                        (
+                            a["eid"],
+                            hist["record_id"],
+                            rid,
+                            snap.get("controller_epoch"),
+                            snap.get("protection_epoch"),
+                        ),
+                    )
+                    clearance = next(
+                        (
+                            c
+                            for c in snap.get("recovery_clearances", [])
+                            if usable
+                            and self.attest.covers(
+                                snap, c, hist, rid, self.services.clock
+                            )
+                        ),
+                        None,
+                    )
+                    if clearance:
+                        tx.db.execute(
+                            "INSERT OR IGNORE INTO clearances VALUES(?,?,?,?,?,?)",
+                            (
+                                a["eid"],
+                                hist["record_id"],
+                                rid,
+                                snap["controller_epoch"],
+                                snap["protection_epoch"],
+                                clearance["record_ref"],
+                            ),
+                        )
+                        if not prior:
+                            tx.event(
+                                a["task"],
+                                "recovery_verified",
+                                {
+                                    "execution_id": a["eid"],
+                                    "resource_id": rid,
+                                    "record_ref": clearance["record_ref"],
+                                },
+                            )
+                    usable = usable and clearance is not None
                 if not usable:
                     settled = False
                     if tx.add_fence(body, rid, "EXECUTION", a["eid"]):
@@ -256,6 +368,10 @@ class Recovery:
         return True
 
 
+Attestation = Key[AttestationVerifier]("recovery.attestation")
+RecoveryHandle = Key[Recovery]("recovery.handle")
+
+
 def classify(db: ReadView, f: LegacyFence) -> FenceMatch:
     if db.one(
         "SELECT 1 FROM attempts a JOIN tasks t USING(task) WHERE a.eid=? AND t.body=?",
@@ -286,6 +402,8 @@ def bind_connection(registrar: Registrar) -> None:
 
 def bind(services: Services, registrar: Registrar) -> None:
     recovery = Recovery(services)
+    recovery.attest = services.bindings.get(Attestation, recovery.attest)
+    services.bindings.provide(RecoveryHandle, recovery)
     services.bindings.provide(Inspect, recovery.inspect)
     services.bindings.provide(Settled, recovery.settled)
     registrar.lanes.extend(
@@ -297,6 +415,16 @@ def bind(services: Services, registrar: Registrar) -> None:
 
 
 def module() -> HarnessModule:
+    schema = (
+        SchemaFragment(
+            "recovery",
+            ("core",),
+            (
+                """CREATE TABLE IF NOT EXISTS clearances(eid TEXT,fault TEXT,rid TEXT,controller INTEGER,protection INTEGER,record TEXT,
+ PRIMARY KEY(eid,fault,rid,controller,protection))""",
+            ),
+        ),
+    )
     return HarnessModule(
-        "recovery", 50, (), bind_connection=bind_connection, bind=bind
+        "recovery", 50, schema, bind_connection=bind_connection, bind=bind
     )
