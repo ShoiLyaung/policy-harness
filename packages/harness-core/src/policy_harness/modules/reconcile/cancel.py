@@ -83,10 +83,21 @@ def record_terminal_cancel(
 
 
 def project_cancel(
-    tx: Tx, task: str, rev: int, checked: tuple[bytes, ...]
+    tx: Tx, task: str, rev: int, checked: tuple[bytes, ...] | None = None
 ) -> bool:
     local = cancel_evidence(tx, task, rev)
-    if local != checked:
+    if local is None:
+        if checked is None:
+            # Older versions could publish a terminal task while settlement was in flight.
+            changed = tx.db.execute(
+                "UPDATE tasks SET state='CANCEL_REQUESTED' WHERE task=? AND rev=? AND state IN "
+                "('CANCEL_SETTLED','CANCEL_NOT_APPLIED','CANCEL_PARTIALLY_APPLIED')",
+                (task, rev),
+            )
+            if changed.rowcount:
+                tx.event(task, "cancel_settlement_pending", {"revision": rev})
+        return False
+    if checked is not None and local != checked:
         return False
     outcomes = [
         r[0]
@@ -106,8 +117,10 @@ def project_cancel(
             else "CANCEL_NOT_APPLIED"
         )
     changed = tx.db.execute(
-        "UPDATE tasks SET state=? WHERE task=? AND rev=? AND state='CANCEL_REQUESTED'",
-        (state, task, rev),
+        "UPDATE tasks SET state=? WHERE task=? AND rev=? AND state!=? "
+        "AND (state IN ('CANCEL_SETTLED','CANCEL_NOT_APPLIED','CANCEL_PARTIALLY_APPLIED') "
+        "OR (state='CANCEL_REQUESTED' AND ?))",
+        (state, task, rev, state, checked is not None),
     )
     if changed.rowcount:
         tx.event(
@@ -120,6 +133,30 @@ def project_cancel(
 
 def on_terminal(tx: Tx, e: TerminalLedgerObserved) -> None:
     record_terminal_cancel(tx, e.attempt, e.state, e.cancel)
+
+
+def repair_withdraw(tx: Tx) -> None:
+    for (task,) in tx.db.execute(
+        "SELECT DISTINCT task FROM attempts JOIN tasks USING(task) JOIN outbox USING(inv) "
+        "WHERE tasks.state='CANCEL_REQUESTED' AND attempts.state='FROZEN' AND outbox.frozen=1"
+    ).fetchall():
+        tx.withdraw_frozen(task)
+
+
+def repair_cancel(tx: Tx) -> None:
+    for a in tx.db.execute(
+        "SELECT a.*,e.payload FROM attempts a JOIN execution_revisions e ON (e.eid,e.revision)=(a.eid,a.latest) "
+        "JOIN cancel_intents c USING(inv) WHERE a.view IN ('CURRENT','UNKNOWN') "
+        "AND json_type(CAST(e.payload AS TEXT),'$.result')='object' "
+        "AND (c.state IN ('READY','READ') OR (c.state='REGISTERED' AND "
+        "json_extract(CAST(e.payload AS TEXT),'$.cancel.state') IN ('NONE','TOO_LATE')))"
+    ).fetchall():
+        record = json.loads(a["payload"])
+        record_terminal_cancel(tx, a, record["state"], record["cancel"]["state"])
+    for task, rev in tx.db.execute(
+        "SELECT task,rev FROM tasks WHERE state IN ('CANCEL_SETTLED','CANCEL_NOT_APPLIED','CANCEL_PARTIALLY_APPLIED')"
+    ).fetchall():
+        project_cancel(tx, task, rev)
 
 
 class CancelProjection:

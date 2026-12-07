@@ -165,6 +165,19 @@ def test_reconcile_corrupt_response_never_drives_ledger(rig, reply):
     assert rig.store.one("SELECT admission FROM attempts")[0] == "ADMITTED"
 
 
+def test_reconcile_pending_admission_after_restart(rig):
+    rig.s1.pending = True
+    rig.s1.auto_finish = False
+    rig.start()
+    rig.driver.run_until_idle()
+    iid = next(iter(rig.s1.ledger))
+    rig.restart()
+    rig.s1.admit(iid)
+    rig.until(lambda: rig.store.one("SELECT latest FROM attempts")[0] is not None)
+    assert rig.s0.activations == [iid]
+    assert sum(req.op == "createExecution" for req in rig.s1.calls) == 1
+
+
 @pytest.mark.parametrize("op", ["create", "lookup"])
 def test_store_preserves_execution_mapping(rig, op):
     from policy_harness.canonical import jcs_bytes
@@ -193,6 +206,30 @@ def test_store_preserves_execution_mapping(rig, op):
         else:
             rig.reconcile.apply_lookup(tx, stale, reply, False)
     assert rig.store.one("SELECT eid FROM attempts")[0] == eid
+
+
+def test_old_absence_success_requires_fresh_revision_proof(rig):
+    rig.s1.faults["createExecution"].append(("before", lost()))
+    rig.start()
+    rig.reconcile.absence.excludes_prior = lambda *_: True
+    rig.driver.run_until_idle()
+    rig.clock.advance(2_000_000_000)
+    rig.driver.run_until_idle()
+    assert rig.store.one("SELECT state FROM attempts")[0] == "ABSENT"
+    with rig.store.transaction() as tx:
+        tx.db.execute("UPDATE tasks SET state='SUCCESS'")
+        tx.db.execute("UPDATE nodes SET state='SUCCESS'")
+    rig.restart()
+    task = rig.api.query_task("operator", rig.task)
+    assert task["state"] == "ACTIVE" and task["nodes"][0]["state"] == "REOBSERVE"
+    assert not rig.s0.activations
+    rig.world.retry_allowed = True
+    rig.until(lambda: rig.api.query_task("operator", rig.task)["state"] == "SUCCESS")
+    final = rig.api.query_task("operator", rig.task)["effects"][-1]
+    assert (
+        final["subject_ref"]["kind"] == "TASK_REVISION"
+        and final["verdict"] == "SUCCESS"
+    )
 
 
 @pytest.mark.parametrize("reply_kind", ["admission", "lookup", "older-get"])
@@ -300,3 +337,41 @@ def test_late_unproven_absence_preserves_proof(rig, monkeypatch):
         )
     ) == ("ABSENT", "CURRENT", "REOBSERVE")
     assert not rig.s0.activations
+
+
+@pytest.mark.parametrize(
+    "already_admitted", [False, True], ids=["new-admission", "known-handle"]
+)
+def test_pending_lookup_in_flight_does_not_quarantine_final_admission(
+    rig, monkeypatch, already_admitted
+):
+    rig.s1.pending = not already_admitted
+    a = rig.start_frozen()
+    rig.dispatch.send()
+    if already_admitted:
+        rig.restart()
+    exchange = rig.s1.exchange
+
+    def release_after_admission(req):
+        reply = exchange(req)
+        if req.op == "lookupInvocation":
+            monkeypatch.setattr(rig.s1, "exchange", exchange)
+            if already_admitted:
+                # The delayed lookup came from a lagging ledger replica.
+                pending = {**json.loads(reply.body), "status": "PENDING"}
+                del pending["execution_id"]
+                reply = RawReply(200, "application/json", json.dumps(pending).encode())
+            else:
+                rig.s1.admit(a["inv"])
+            assert rig.reconcile.step() and rig.lanes.run("core.poll")
+            assert rig.store.one("SELECT admission FROM attempts")[0] == "ADMITTED"
+        return reply
+
+    monkeypatch.setattr(rig.s1, "exchange", release_after_admission)
+    assert rig.reconcile.step()
+    assert tuple(rig.store.one("SELECT state,view,admission FROM attempts")) == (
+        "DISPATCHED",
+        "CURRENT",
+        "ADMITTED",
+    )
+    assert not rig.store.one("SELECT 1 FROM task_events WHERE kind='ledger_conflict'")

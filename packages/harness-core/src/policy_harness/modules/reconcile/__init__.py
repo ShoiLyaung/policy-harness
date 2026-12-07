@@ -3,6 +3,7 @@ from collections.abc import Callable
 from ...kernel import (
     CancelSettlement,
     HarnessModule,
+    OpenHook,
     Registrar,
     Services,
     lane,
@@ -13,7 +14,8 @@ from ...ports import (
     TerminalLedgerObserved,
 )
 from ...runtime import Key
-from .cancel import on_terminal
+from ...store.sqlite import Tx
+from .cancel import on_terminal, repair_cancel, repair_withdraw
 from .ledger import Reconciler
 
 __all__ = ["module"]
@@ -22,7 +24,19 @@ AbsencePolicy = Key[Callable[[Document, Document], bool] | None]("reconcile.abse
 ReconcileHandle = Key[Reconciler]("reconcile.handle")
 
 
+def restart_lookup(tx: Tx) -> None:
+    tx.db.execute(
+        "UPDATE attempts SET state='RECONCILING',view='RECONCILING' "
+        "WHERE inv IN (SELECT inv FROM resume_checks)"
+    )
+
+
 def bind_connection(registrar: Registrar) -> None:
+    registrar.on_open.append(
+        OpenHook("driver_start", 101, restart_lookup, group="restart_ledger")
+    )
+    registrar.on_open.append(OpenHook("connection", 60, repair_withdraw))
+    registrar.on_open.append(OpenHook("connection", 70, repair_cancel))
     registrar.subscribe(TerminalLedgerObserved, 30, on_terminal)
     registrar.query(
         PendingScope,
