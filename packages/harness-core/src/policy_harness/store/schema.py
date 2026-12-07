@@ -21,7 +21,7 @@ DDL = SchemaFragment(
         """INSERT OR IGNORE INTO schema_version VALUES(1)""",
         """CREATE TABLE IF NOT EXISTS tasks(
  task TEXT PRIMARY KEY, principal TEXT NOT NULL, rev INTEGER NOT NULL, state TEXT NOT NULL,
- intent BLOB NOT NULL, body TEXT NOT NULL, limits BLOB NOT NULL)""",
+ intent BLOB NOT NULL, body TEXT NOT NULL, limits BLOB NOT NULL, reason TEXT)""",
         """CREATE TABLE IF NOT EXISTS client_requests(
  principal TEXT, op TEXT, key TEXT, digest TEXT NOT NULL, task TEXT REFERENCES tasks,
  PRIMARY KEY(principal,op,key))""",
@@ -35,7 +35,7 @@ DDL = SchemaFragment(
  inv TEXT PRIMARY KEY, task TEXT NOT NULL, rev INTEGER NOT NULL, node TEXT NOT NULL, number INTEGER NOT NULL,
  state TEXT NOT NULL, view TEXT NOT NULL DEFAULT 'CURRENT', admission TEXT, eid TEXT UNIQUE,
  poll_at INTEGER NOT NULL DEFAULT 0, latest INTEGER, verified INTEGER NOT NULL DEFAULT 0,
- body_version INTEGER NOT NULL DEFAULT 0,
+ body_version INTEGER NOT NULL DEFAULT 0, reverifies INTEGER NOT NULL DEFAULT 0,
  UNIQUE(task,rev,node,number), FOREIGN KEY(task,rev,node) REFERENCES nodes)""",
         """CREATE TABLE IF NOT EXISTS card_pins(digest TEXT PRIMARY KEY,card BLOB NOT NULL,closure BLOB NOT NULL)""",
         """CREATE TABLE IF NOT EXISTS resume_checks(inv TEXT PRIMARY KEY REFERENCES attempts)""",
@@ -48,6 +48,8 @@ DDL = SchemaFragment(
         """CREATE TABLE IF NOT EXISTS body_snapshots(inv TEXT PRIMARY KEY REFERENCES attempts, payload BLOB NOT NULL)""",
         """CREATE TABLE IF NOT EXISTS observations(task TEXT, rev INTEGER, id TEXT, payload BLOB NOT NULL,
  PRIMARY KEY(task,rev,id))""",
+        """CREATE TABLE IF NOT EXISTS replans(task TEXT REFERENCES tasks,from_rev INTEGER,to_rev INTEGER NOT NULL,
+ cause BLOB NOT NULL,at INTEGER NOT NULL,PRIMARY KEY(task,from_rev))""",
         RESOURCE_FENCES,
         """CREATE TABLE IF NOT EXISTS verifications(id TEXT PRIMARY KEY, task TEXT, rev INTEGER, subject TEXT, payload BLOB)""",
         """CREATE TABLE IF NOT EXISTS task_events(seq INTEGER PRIMARY KEY AUTOINCREMENT, task TEXT, kind TEXT, payload BLOB)""",
@@ -97,6 +99,13 @@ def upgrade_cancel(tx: Tx) -> None:
     tx.db.execute(
         "UPDATE cancel_intents SET eid=(SELECT eid FROM attempts WHERE attempts.inv=cancel_intents.inv)"
     )
+
+
+def upgrade_progress(tx: Tx) -> None:
+    tx.db.execute(
+        "ALTER TABLE attempts ADD COLUMN reverifies INTEGER NOT NULL DEFAULT 0"
+    )
+    tx.db.execute("ALTER TABLE tasks ADD COLUMN reason TEXT")
 
 
 def repair_active(tx: Tx) -> None:
@@ -167,6 +176,16 @@ def core_schema() -> HarnessModule:
                 )
             ),
             upgrade_cancel,
+        ),
+        Migration(
+            "core.replans",
+            ("core",),
+            lambda db: (
+                not db.one(
+                    "SELECT 1 FROM pragma_table_info('attempts') WHERE name='reverifies'"
+                )
+            ),
+            upgrade_progress,
         ),
         Migration(
             "10.body_version",

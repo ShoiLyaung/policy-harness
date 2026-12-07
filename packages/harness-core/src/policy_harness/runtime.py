@@ -44,6 +44,13 @@ class Settings:
     poll_ns: int = 10_000_000
     age_ms: int = 250
     options: Slots = field(default_factory=Slots)
+    max_replans: int = 2
+    unknown_reverifies: int = 3
+    feedback_window: int = 8
+
+    def __post_init__(self) -> None:
+        if min(self.max_replans, self.unknown_reverifies, self.feedback_window) < 0:
+            raise ValueError("planner and verification limits must be nonnegative")
 
 
 def _require_identifier(value: str) -> None:

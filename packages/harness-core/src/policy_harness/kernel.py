@@ -185,6 +185,18 @@ Settlement = Callable[[str, int], bool]
 ProgressPolicy = Key[Callable[["Tx", Row, str], None]]("progress_policy")
 
 
+class ReplanService(Protocol):
+    def __call__(
+        self,
+        tx: Tx,
+        task: str,
+        revision: int,
+        cause: Document,
+        intent: Document | None = None,
+    ) -> bool: ...
+
+
+Replan = Key[ReplanService]("replan")
 CancelSettlement = Key[Callable[[], bool]]("cancel_settlement")
 Binding = Key[ToolBinding]("binding")
 Inspect = Key[ChangeCheck]("inspect")

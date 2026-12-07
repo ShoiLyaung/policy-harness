@@ -84,6 +84,19 @@ class CardPins:
         digest = self._live.get(capability)
         return self.pinned(digest) if digest else None
 
+    def candidates(self) -> tuple[Document, ...]:
+        return tuple(self.summary(self._live[name]) for name in sorted(self._live))
+
+    def summary(self, digest: str) -> Document:
+        card = self.pinned(digest)
+        return {
+            "capability_id": card["capability_id"],
+            "revision": card["capability_revision"],
+            "schema_digest": digest,
+            "effects": [effect["predicate"] for effect in card["semantics"]["effects"]],
+            "description": card["description"],
+        }
+
     def pinned(self, digest: str) -> Document:
         return dict(json.loads(self._pins[digest]))
 
@@ -137,6 +150,10 @@ class StaticBinding(Guard):
                 dict(profile.roles),
                 tuple(json.loads(jcs_bytes(list(profile.clauses)))),
             )
+
+    def candidates(self, body: str) -> tuple[Document, ...]:
+        digests = {entry[0] for key, entry in self.profiles.items() if key[0] == body}
+        return tuple(self.pins.summary(digest) for digest in sorted(digests))
 
     def compatible(self, tx: Tx, bound: BoundCall, exclude_inv: str) -> bool:
         # Static profiles can share read-only sensor observations. Moving or

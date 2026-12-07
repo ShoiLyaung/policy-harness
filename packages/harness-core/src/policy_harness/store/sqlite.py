@@ -265,13 +265,17 @@ class Tx(ConnectionView):
             (inv, eid, key, payload, self.assembly.now()),
         )
 
-    def fence_attempts(self, task: str) -> None:
+    def fence_attempts(self, task: str, revision: int | None = None) -> None:
         for (inv,) in self.rows(
-            "SELECT inv FROM attempts WHERE task=? AND state NOT IN ('CLOSED','ABSENT','REJECTED') ORDER BY rowid",
-            (task,),
+            "SELECT inv FROM attempts WHERE task=? AND (? IS NULL OR rev=?) "
+            "AND state!='CLOSED' AND (? IS NOT NULL OR state NOT IN ('ABSENT','REJECTED')) ORDER BY rowid",
+            (task, revision, revision, revision),
         ):
             self.fence_outbox(task, inv)
-        self.withdraw_frozen(task)
+            if revision is not None:
+                self.withdraw_frozen(task, inv=inv)
+        if revision is None:
+            self.withdraw_frozen(task)
 
     def fence_outbox(self, task: str, inv: str) -> bool:
         """Record a new fence and its effect on any in-flight END in the same transaction."""

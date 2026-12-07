@@ -26,23 +26,11 @@ from .kernel import (
     lane,
 )
 from .model import Document, GapReport
-from .plan import PlanGraph, PlanNode, Snapshot, SnapshotBuilder
+from .plan import Halt, PlanNode, PlanResult, SnapshotBuilder
 from .ports import Candidate, LiveRead, NodeBlocked, ReviewHold
+from .replan import Planning
 from .store.sqlite import Tx
 from .verifier import Verifier
-
-
-def _advance_progress(tx: Tx, attempt: sqlite3.Row, verdict: str) -> None:
-    task, revision, node = attempt["task"], attempt["rev"], attempt["node"]
-    tx.db.execute(
-        "UPDATE nodes SET state=? WHERE task=? AND rev=? AND node=?",
-        (verdict, task, revision, node),
-    )
-    if verdict == "FAILED" or node == attempt["terminal"]:
-        tx.db.execute(
-            "UPDATE tasks SET state=? WHERE task=? AND rev=? AND state='ACTIVE'",
-            (verdict, task, revision),
-        )
 
 
 class Driver:
@@ -51,15 +39,16 @@ class Driver:
         services: Services,
         executor: Executor,
         kernel: Kernel | Callable[[tuple[LaneSpec, ...]], Kernel],
+        planning: Planning,
     ) -> None:
         self.services = services
         self.executor, self.planner = executor, services.ports.planner
         self.store, self.clock = services.store, services.clock
         self.verifier = Verifier(self.clock, services.config.age_ms)
-        self.build_snapshot = services.bindings.get(SnapshotBuilder, Snapshot)
-        self.advance_progress = services.bindings.get(ProgressPolicy, _advance_progress)
+        self.build_snapshot = services.bindings.get(SnapshotBuilder, planning.snapshot)
+        self.advance_progress = services.bindings.get(ProgressPolicy, planning.progress)
         self.poll_ns = services.config.poll_ns
-        self.pending: dict[tuple[str, int], Future[PlanGraph]] = {}
+        self.pending: dict[tuple[str, int], Future[PlanResult]] = {}
         evidence = CoreEvidence(self.store, services.ports, services.config.age_ms)
         self.inspect = services.bindings.get(Inspect, evidence.inspect)
         self.settled = services.bindings.get(Settled, evidence.settled)
@@ -110,7 +99,18 @@ class Driver:
                     "SELECT 1 FROM tasks WHERE task=? AND rev=? AND state='PLANNING'",
                     key,
                 )
-                if current:
+                if current and isinstance(graph, Halt):
+                    tx.db.execute(
+                        "UPDATE tasks SET state='FAILED',reason='planner_halted' WHERE task=?",
+                        (key[0],),
+                    )
+                    tx.event(
+                        key[0],
+                        "planner_halted",
+                        {"revision": key[1], "reason": graph.reason},
+                    )
+                elif current:
+                    assert not isinstance(graph, Halt)
                     tx.db.execute(
                         "INSERT INTO graphs VALUES(?,?,?)", (*key, graph.terminal)
                     )
@@ -360,13 +360,17 @@ class Driver:
         # advance progress under one fresh guard, with no port calls inside.
         with self.store.transaction() as tx:
             guard = self.store.one(
-                "SELECT a.latest,a.state AS attempt_state,n.state AS node_state,t.rev,t.state AS task_state,o.frozen "
+                "SELECT a.latest,a.reverifies,a.state AS attempt_state,n.state AS node_state,t.rev,t.state AS task_state,o.frozen "
                 "FROM attempts a JOIN outbox o USING(inv) JOIN nodes n USING(task,rev,node) JOIN tasks t USING(task) "
                 "WHERE a.inv=?",
                 (a["inv"],),
             )
             assert guard is not None
-            if guard["attempt_state"] != "VERIFY" or guard["latest"] != a["latest"]:
+            if (
+                guard["attempt_state"] != "VERIFY"
+                or guard["latest"] != a["latest"]
+                or guard["reverifies"] != a["reverifies"]
+            ):
                 return True
             current = (
                 current
@@ -407,13 +411,8 @@ class Driver:
                 tx.db.execute(
                     "UPDATE attempts SET state='CLOSED' WHERE inv=?", (a["inv"],)
                 )
-                if current:
-                    self.advance_progress(tx, a, verdict)
-            else:
-                tx.db.execute(
-                    "UPDATE attempts SET poll_at=? WHERE inv=?",
-                    (self.clock.now().t + self.poll_ns, a["inv"]),
-                )
+            if current:
+                self.advance_progress(tx, a, verdict)
         self.executor.cut("before_phase_end")
         for hook in self.store.assembly.registrar.verification_committed:
             hook(a, verdict)
@@ -480,13 +479,16 @@ class Driver:
         measured = self._measure(a, node.effect, node.params)
         with self.store.transaction() as tx:
             guard = tx.one(
-                "SELECT a.state AS attempt_state,n.state AS node_state,t.rev,t.state AS task_state,o.frozen "
+                "SELECT a.state AS attempt_state,a.reverifies,n.state AS node_state,t.rev,t.state AS task_state,o.frozen "
                 "FROM attempts a JOIN outbox o USING(inv) JOIN nodes n USING(task,rev,node) "
                 "JOIN tasks t USING(task) WHERE a.inv=?",
                 (a["inv"],),
             )
             assert guard is not None
-            if guard["attempt_state"] != "REJECTED":
+            if (
+                guard["attempt_state"] != "REJECTED"
+                or guard["reverifies"] != a["reverifies"]
+            ):
                 return True
             current = (
                 guard["rev"] == a["rev"]
@@ -511,13 +513,8 @@ class Driver:
                 tx.db.execute(
                     "UPDATE attempts SET state='CLOSED' WHERE inv=?", (a["inv"],)
                 )
-                if current:
-                    self.advance_progress(tx, a, verdict)
-            else:
-                tx.db.execute(
-                    "UPDATE attempts SET poll_at=? WHERE inv=?",
-                    (self.clock.now().t + self.poll_ns, a["inv"]),
-                )
+            if current:
+                self.advance_progress(tx, a, verdict)
         for hook in self.store.assembly.registrar.verification_committed:
             hook(a, verdict)
         return True

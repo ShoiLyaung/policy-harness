@@ -75,6 +75,7 @@ class CoreAPI:
             "task_id": task,
             "goal_revision": row["rev"],
             "state": row["state"],
+            "reason": row["reason"],
             "body": row["body"],
             "nodes": [
                 {

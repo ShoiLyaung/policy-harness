@@ -5,6 +5,13 @@ import pytest
 from policy_harness.binding import StaticBinding
 from policy_harness.model import RevisionPending
 from policy_harness.plan import FixedPlanner, PlanGraph, PlanNode
+from policy_harness.runtime import Settings
+
+
+@pytest.fixture
+def rig_config():
+    # Allow a fresh sample after three inconclusive rechecks in the dependency test.
+    return Settings(unknown_reverifies=4)
 
 
 def test_single_pick_commits_node_and_goal(rig):
@@ -134,7 +141,7 @@ def test_admission_rejection_verifies_invocation(rig, monkeypatch):
     rig.until(lambda: rig.api.query_task("operator", rig.task)["state"] == "FAILED")
     rig.driver.run_until_idle()
     state = rig.api.query_task("operator", rig.task)
-    assert state["goal_revision"] == 1
+    assert (state["goal_revision"], state["reason"]) == (2, "planner_halted")
     assert [r[0] for r in rig.store.rows("SELECT state FROM nodes WHERE rev=1")] == [
         "FAILED"
     ]

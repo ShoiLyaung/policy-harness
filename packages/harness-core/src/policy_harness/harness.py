@@ -19,9 +19,11 @@ from .kernel import (
     HarnessModule,
     Kernel,
     LaneSpec,
+    Replan,
     Services,
 )
-from .ports import Ports
+from .ports import CandidateCapabilities, CapabilityCatalog, Ports
+from .replan import Planning
 from .runtime import IdSource, Settings, Slots
 from .s1.client import CoreExecutionClient
 from .store.schema import core_schema
@@ -75,6 +77,8 @@ class Harness:
                 freeze_mutation=store.freeze_mutation,
             )
             services = Services(store, ports, client, settings, bindings)
+            planning = Planning(services)
+            services.bindings.provide(Replan, planning.replan)
             default = StaticBinding(
                 ports,
                 settings.options.get(StaticProfiles, ()),
@@ -88,6 +92,14 @@ class Harness:
                 if module.bind is not None:
                     module.bind(services, registrar)
             executor.binding = services.bindings.get(Binding, default)
+            if (
+                isinstance(executor.binding, CapabilityCatalog)
+                and CandidateCapabilities.key not in registrar.providers
+            ):
+                catalog = executor.binding
+                registrar.query(
+                    CandidateCapabilities, lambda db, body: catalog.candidates(body)
+                )
             guards = list(registrar.guards)
             if isinstance(executor.binding, StaticBinding):
                 guards.extend(
@@ -104,7 +116,7 @@ class Harness:
                     registrar.policies,
                 )
 
-            driver = Driver(services, executor, schedule)
+            driver = Driver(services, executor, schedule, planning)
             for start in registrar.startup:
                 start()
             for hooks in assembly.start_groups():

@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from sqlite3 import Row
-from typing import TYPE_CHECKING, Any, Generic, Protocol, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, Protocol, TypeVar, runtime_checkable
 
 from .context import World
 from .contracts.operations import UncertainTransport, Valid
@@ -54,6 +54,11 @@ class ToolBinding(Protocol):
     def resolve(
         self, task: Row, node: PlanNode, *, exclude_inv: str = ""
     ) -> BoundCall | GapReport: ...
+
+
+@runtime_checkable
+class CapabilityCatalog(Protocol):
+    def candidates(self, body: str) -> tuple[Document, ...]: ...
 
 
 @dataclass(frozen=True)
@@ -123,6 +128,11 @@ class Query(Generic[Q, R]):
     combine: Callable[[Sequence[R]], R] | None = None
 
 
+CandidateCapabilities = Query[str, tuple[Document, ...]](
+    "candidate_capabilities", lambda db, body: ()
+)
+
+
 @dataclass(frozen=True)
 class ConfirmedIntent:
     task: str
@@ -130,6 +140,14 @@ class ConfirmedIntent:
     previous: int
     observation: str
     intent: Document
+
+
+@dataclass(frozen=True)
+class TaskReplanned:
+    task: str
+    from_rev: int
+    to_rev: int
+    cause: Document
 
 
 # interrupts → store and core evidence
