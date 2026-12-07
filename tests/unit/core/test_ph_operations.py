@@ -295,6 +295,29 @@ def test_plain_mapping_and_encoding_errors(guarded_client, operations, port, exa
     assert isinstance(client.create(MappingProxyType(iv)), Valid)
 
 
-def test_standalone_client_requires_durable_guard(operations, port):
+def test_standalone_client_requires_durable_guard(operations, port, tmp_path, example):
+    from policy_harness.store import Store
+
     with pytest.raises(TypeError):
         CoreExecutionClient(operations, port)
+    path = tmp_path / "standalone.sqlite"
+    iv = example("invocation.pick-red-cup")
+    port.exchange.return_value = RawReply(503, "text/plain", b"")
+    store = Store.open(path)
+    try:
+        client = CoreExecutionClient(
+            operations, port, freeze_mutation=store.freeze_mutation
+        )
+        client.create(iv)
+    finally:
+        store.close()
+    store = Store.open(path)
+    try:
+        client = CoreExecutionClient(
+            operations, port, freeze_mutation=store.freeze_mutation
+        )
+        with pytest.raises(LocalContractError):
+            client.create({**iv, "attempt": iv["attempt"] + 1})
+        assert port.exchange.call_count == 1
+    finally:
+        store.close()

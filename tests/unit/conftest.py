@@ -1,7 +1,9 @@
 import os
+import random
 from pathlib import Path
 
 import pytest
+from policy_harness.runtime import IdSource, ManualClock, Stamp
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -21,6 +23,28 @@ def scenarios_dir():
             pytest.fail(message)
         pytest.skip(message)
     return path
+
+
+@pytest.fixture
+def clock():
+    return ManualClock(Stamp(0, "sim"))
+
+
+@pytest.fixture
+def seed(request):
+    value = int(os.environ.get("PH_TEST_SEED", "4271"))
+    request.node.add_report_section("call", "random seed", str(value))
+    return value
+
+
+@pytest.fixture
+def ids(seed):
+    return IdSource(seed)
+
+
+@pytest.fixture
+def fault_rng(seed):
+    return random.Random(seed)
 
 
 @pytest.fixture(scope="session")
@@ -51,9 +75,14 @@ def port():
 
 
 @pytest.fixture
-def guarded_client():
+def guarded_client(tmp_path):
     from functools import partial
 
     from policy_harness.s1.client import CoreExecutionClient
+    from policy_harness.store import Store
 
-    return partial(CoreExecutionClient, freeze_mutation=lambda request: request)
+    store = Store.open(tmp_path / "client.sqlite")
+    try:
+        yield partial(CoreExecutionClient, freeze_mutation=store.freeze_mutation)
+    finally:
+        store.close()
