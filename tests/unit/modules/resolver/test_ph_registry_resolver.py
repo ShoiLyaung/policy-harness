@@ -3,6 +3,24 @@ from copy import deepcopy
 import pytest
 from policy_harness.canonical import schema_digest
 from policy_harness.contracts.errors import LocalContractError
+from policy_harness.model import GapReport
+from policy_harness.ports import BoundCall
+
+
+@pytest.fixture
+def original_pick():
+    return True
+
+
+def test_registry_resolver_bindings(rig):
+    n = rig.planner.graphs[1].nodes[0]
+    ctx = rig.world.context("", "", 1, rig.intent)
+    assert isinstance(rig.resolver.resolve(n, ctx, rig.intent), BoundCall)
+    ctx.roles["hand"] = "LH"
+    assert isinstance(rig.resolver.resolve(n, ctx, rig.intent), GapReport)
+    ctx.roles["hand"] = "RH"
+    del ctx.entities["cup.red"]["grounding"]["bbox"]["frame_id"]
+    assert isinstance(rig.resolver.resolve(n, ctx, rig.intent), GapReport)
 
 
 def test_registry_pin_and_closure(rig):
@@ -44,6 +62,62 @@ def test_registry_resolver_content_addressed_closure(rig):
         registry.validate_payload(card["parameter_schema"], {"pose": {}})
     with pytest.raises(LocalContractError):
         Registry(rig.contracts, {urn: {"$defs": {}}})
+
+
+@pytest.mark.parametrize(
+    "issue", ["stale", "unknown_domain", "missing_frame", "missing_units"]
+)
+def test_registry_resolver_evidence_gate(rig, issue):
+    node = rig.planner.graphs[1].nodes[0]
+    rig.clock.advance(300_000_000)
+    ctx = rig.world.context("", "", 1, rig.intent)
+    target = ctx.entities["cup.red"]
+    if issue == "stale":
+        target["observed_at"]["t"] = 0
+    elif issue == "unknown_domain":
+        target["observed_at"]["clock_domain"] = "unmapped"
+    else:
+        del target["grounding"]["bbox"][
+            "frame_id" if issue == "missing_frame" else "units"
+        ]
+    result = rig.resolver.resolve(node, ctx, rig.intent)
+    assert isinstance(result, GapReport) and result.status == "CONDITIONAL"
+
+
+@pytest.mark.parametrize("missing", ["resource_kind", "sensor_axis", "selector_axes"])
+def test_required_resource_kind_and_axisless_sensor(rig, missing):
+    from dataclasses import replace
+
+    node = rig.planner.graphs[1].nodes[0]
+    card = deepcopy(rig.cards[node.capability])
+    if missing == "resource_kind":
+        card["body_requirements"]["resource_kinds"].append("TORSO")
+        rig.s0.profile["resources"] = [
+            r for r in rig.s0.profile["resources"] if r["kind"] != "TORSO"
+        ]
+    elif missing == "selector_axes":
+        pred = next(
+            p
+            for p in card["semantics"]["preconditions"]
+            if p["id"] == "generic/contact_evidence_available@2"
+        )
+        del pred["args"][1]["channel_axis_roles"]
+    else:
+        sensor = next(
+            s for s in rig.s0.profile["sensors"] if s["sensor_id"] == "right.hand.force"
+        )
+        del sensor["channels"][0]["axis_id"]
+    card["schema_digest"] = schema_digest(card)
+    rig.registry.register(card)
+    body = rig.s0.body_ref
+    rig.resolver.authority = replace(
+        rig.auth,
+        grants=rig.auth.grants
+        | {(body["body_id"], body["profile_revision"], card["schema_digest"])},
+    )
+    ctx = rig.world.context("", "", 1, rig.intent)
+    result = rig.resolver.resolve(node, ctx, rig.intent)
+    assert isinstance(result, GapReport) and result.status == "CONDITIONAL"
 
 
 def test_snapshot_uses_current_registry_revision(rig):
