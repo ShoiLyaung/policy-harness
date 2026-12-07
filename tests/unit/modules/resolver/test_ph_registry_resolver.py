@@ -67,21 +67,29 @@ def test_registry_resolver_content_addressed_closure(rig):
 @pytest.mark.parametrize(
     "issue", ["stale", "unknown_domain", "missing_frame", "missing_units"]
 )
-def test_registry_resolver_evidence_gate(rig, issue):
-    node = rig.planner.graphs[1].nodes[0]
+def test_registry_resolver_evidence_gate(rig, monkeypatch, issue):
+    context = rig.world.context
     rig.clock.advance(300_000_000)
-    ctx = rig.world.context("", "", 1, rig.intent)
-    target = ctx.entities["cup.red"]
-    if issue == "stale":
-        target["observed_at"]["t"] = 0
-    elif issue == "unknown_domain":
-        target["observed_at"]["clock_domain"] = "unmapped"
-    else:
-        del target["grounding"]["bbox"][
-            "frame_id" if issue == "missing_frame" else "units"
-        ]
-    result = rig.resolver.resolve(node, ctx, rig.intent)
-    assert isinstance(result, GapReport) and result.status == "CONDITIONAL"
+
+    def damaged(*args):
+        ctx = context(*args)
+        target = ctx.entities["cup.red"]
+        if issue == "stale":
+            target["observed_at"]["t"] = 0
+        elif issue == "unknown_domain":
+            target["observed_at"]["clock_domain"] = "unmapped"
+        else:
+            del target["grounding"]["bbox"][
+                "frame_id" if issue == "missing_frame" else "units"
+            ]
+        return ctx
+
+    monkeypatch.setattr(rig.world, "context", damaged)
+    rig.start()
+    rig.driver.run_until_idle()
+    node = rig.api.query_task("operator", rig.task)["nodes"][0]
+    assert node["state"] == "BLOCKED" and node["gap"]["status"] == "CONDITIONAL"
+    assert not rig.s0.activations and not rig.monitor.messages
 
 
 @pytest.mark.parametrize("missing", ["resource_kind", "sensor_axis", "selector_axes"])
@@ -115,9 +123,10 @@ def test_required_resource_kind_and_axisless_sensor(rig, missing):
         grants=rig.auth.grants
         | {(body["body_id"], body["profile_revision"], card["schema_digest"])},
     )
-    ctx = rig.world.context("", "", 1, rig.intent)
-    result = rig.resolver.resolve(node, ctx, rig.intent)
-    assert isinstance(result, GapReport) and result.status == "CONDITIONAL"
+    rig.start()
+    rig.driver.run_until_idle()
+    assert rig.api.query_task("operator", rig.task)["nodes"][0]["state"] == "BLOCKED"
+    assert not rig.s0.activations and not rig.monitor.messages
 
 
 def test_snapshot_uses_current_registry_revision(rig):

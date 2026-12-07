@@ -1,7 +1,11 @@
-from policy_harness.canonical import sha256_digest
+from copy import deepcopy
+from dataclasses import replace
+
+from policy_harness.canonical import schema_digest, sha256_digest
 from policy_harness.modules.resolver import Authorization, Catalog, ResolverHandle
 from policy_harness.modules.resolver.authorization import DeploymentAuthorization
 from policy_harness.modules.resolver.registry import Registry
+from policy_harness.plan import PlanGraph
 
 
 class Plugin:
@@ -9,10 +13,19 @@ class Plugin:
 
     def configure(self, builder):
         rig = builder.rig
-        # The static simulation has its own card revision and deployment grant.
-        if not rig.original_pick:
-            rig.configure_static()
         if not hasattr(rig, "auth"):
+            if builder.modules == {"resolver"} and not rig.original_pick:
+                pick = rig.planner.graphs[1].nodes[0]
+                card = deepcopy(rig.cards[pick.capability])
+                card.update(
+                    capability_id="sim.acquire_object",
+                    capability_revision="simulation.unmonitored.1",
+                    monitoring_requirements={"needs": []},
+                )
+                card["schema_digest"] = schema_digest(card)
+                rig.cards[card["capability_id"]] = card
+                pick = replace(pick, capability=card["capability_id"])
+                rig.planner.graphs[1] = PlanGraph((pick,), pick.id)
             needs = [
                 n
                 for c in rig.cards.values()
