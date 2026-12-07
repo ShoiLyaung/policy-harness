@@ -4,6 +4,7 @@ from sqlite3 import Row
 from ...kernel import (
     HarnessModule,
     LaneSpec,
+    Migration,
     Registrar,
     SchemaFragment,
     Services,
@@ -11,6 +12,7 @@ from ...kernel import (
 )
 from ...ports import (
     AppliedProtection,
+    CancelRegistered,
     Candidate,
     ClassifyFence,
     FailureRecorded,
@@ -27,6 +29,7 @@ from ...ports import (
     WholeBodyFence,
 )
 from ...runtime import Key
+from ...store.sqlite import Tx
 from .inbox import Inbox
 from .replay import InputSource, IntentAuthority
 
@@ -64,6 +67,13 @@ def classify(db: ReadView, f: LegacyFence) -> FenceMatch:
                 ):
                     rows.append((f.body, "*", "BASELINE_EVENT", uid, None, None))
     return matched, tuple(rows)
+
+
+def cancel_checkpoint(tx: Tx, event: CancelRegistered) -> None:
+    tx.db.execute(
+        "UPDATE resync_checkpoints SET state='CANCELED' WHERE task=? AND state='OPEN'",
+        (event.task,),
+    )
 
 
 def causes(db: ReadView, scope: tuple[str, str, str]) -> list[Row]:
@@ -119,6 +129,15 @@ def review_hold(db: ReadView, c: Candidate) -> bool:
     return False
 
 
+def replay_indexes(tx: Tx) -> None:
+    for sql in (
+        "CREATE UNIQUE INDEX IF NOT EXISTS open_task_checkpoint ON resync_checkpoints(producer,boot,task) WHERE state='OPEN'",
+        "DROP INDEX IF EXISTS open_checkpoint",
+        "CREATE VIEW IF NOT EXISTS active_replay_segments AS\n SELECT producer,boot,baseline,processed,old_cursor FROM (\n   SELECT producer,boot,baseline,processed,old_cursor,\n          row_number() OVER(PARTITION BY producer,boot ORDER BY baseline DESC,processed DESC,id) AS rank\n   FROM resync_checkpoints\n ) WHERE rank=1",
+    ):
+        tx.db.execute(sql)
+
+
 def bind_connection(registrar: Registrar) -> None:
     registrar.query(
         WholeBodyFence,
@@ -158,6 +177,7 @@ def bind_connection(registrar: Registrar) -> None:
             is not None
         ),
     )
+    registrar.subscribe(CancelRegistered, 40, cancel_checkpoint)
 
 
 def bind(services: Services, registrar: Registrar) -> None:
@@ -176,6 +196,7 @@ def bind(services: Services, registrar: Registrar) -> None:
     registrar.lanes.extend(
         (
             LaneSpec("interrupts.ingress", "ingress", 10, inbox.ingress),
+            lane("interrupts.complete_gap", 120, inbox.complete_gap),
             lane("interrupts.reevaluate", 220, inbox.reevaluate),
         )
     )
@@ -192,13 +213,33 @@ def module() -> HarnessModule:
                 """CREATE TABLE IF NOT EXISTS inbox(producer TEXT,boot TEXT,seq INTEGER,task TEXT REFERENCES tasks,kind TEXT,uid TEXT,payload BLOB,processed INTEGER,
  PRIMARY KEY(producer,boot,seq))""",
                 """CREATE TABLE IF NOT EXISTS producer_cursors(producer TEXT,boot TEXT,seq INTEGER,PRIMARY KEY(producer,boot))""",
+                """CREATE TABLE IF NOT EXISTS resync_checkpoints(id TEXT PRIMARY KEY,task TEXT REFERENCES tasks,rev INTEGER,producer TEXT,boot TEXT,old_cursor INTEGER,
+ baseline INTEGER,high_water INTEGER,processed INTEGER,state TEXT,evidence BLOB)""",
             ),
+        ),
+    )
+    migrations = (
+        Migration(
+            "50.replay",
+            ("interrupts",),
+            lambda db: (
+                not db.one(
+                    "SELECT 1 FROM sqlite_master WHERE name='open_task_checkpoint'"
+                )
+                or not db.one(
+                    "SELECT 1 FROM sqlite_master WHERE name='active_replay_segments'"
+                )
+                or db.one("SELECT 1 FROM sqlite_master WHERE name='open_checkpoint'")
+                is not None
+            ),
+            replay_indexes,
         ),
     )
     return HarnessModule(
         "interrupts",
         40,
         schema,
+        migrations=migrations,
         bind_connection=bind_connection,
         bind=bind,
     )

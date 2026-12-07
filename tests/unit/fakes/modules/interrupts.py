@@ -5,6 +5,7 @@ from policy_harness.modules.interrupts import (
     InboxHandle,
     Intents,
 )
+from policy_harness.modules.interrupts.replay import ConfirmedIntent
 
 
 class Plugin:
@@ -27,3 +28,17 @@ class Plugin:
 
 def plugin():
     return Plugin()
+
+
+def confirm(rig, task):
+    rig.inputs.records[task, "operator", 1] = ConfirmedIntent(
+        task, "operator", 1, "obs.blue", rig.intent
+    )
+
+
+def segment(rig, task, example):
+    rig.monitor.sequence = 2
+    msg = rig.monitor.publish(
+        task, example("observation.utterance-new-request"), deliver=False
+    )
+    rig.inbox.ingest("monitor.local", task, msg)
