@@ -1,9 +1,4 @@
-from unittest.mock import Mock
-
-from policy_harness.contracts.registry import ContractRegistry
-from policy_harness.harness import Harness
-from policy_harness.kernel import HarnessModule, Kernel, LaneSpec
-from policy_harness.ports import Ports
+from policy_harness.kernel import Kernel, LaneSpec
 
 
 def with_observations(rig, ingest):
@@ -12,32 +7,16 @@ def with_observations(rig, ingest):
     )
 
 
-def test_pre_can_send_cancel_under_exclusive_ingress(tmp_path, contracts, clock, port):
-    stops = []
+def test_pre_can_send_cancel_under_exclusive_ingress(rig):
+    rig.s1.auto_finish = False
+    rig.start()
+    rig.until(lambda: rig.s0.activations)
+    rig.api.cancel_task("operator", rig.task, "stop")
     observations = list(range(25))
-
-    def bind(services, registrar):
-        registrar.lanes.extend(
-            (
-                LaneSpec(
-                    "source",
-                    "ingress",
-                    10,
-                    lambda turn: observations.pop(0) is not None,
-                ),
-                LaneSpec("stop", "pre", 50, lambda turn: stops.append(True) is None),
-            )
-        )
-
-    ports = Ports(Mock(), Mock(), Mock(), port, clock, ContractRegistry.load(contracts))
-    module = HarnessModule("probe", 0, (), bind=bind)
-    harness = Harness.open(tmp_path / "core.sqlite", ports, modules=(module,))
-    try:
-        for _ in range(2):
-            assert harness.driver.step()
-        assert len(stops) == 2 and observations
-    finally:
-        harness.close()
+    with_observations(rig, lambda turn: observations.pop(0) is not None)
+    for _ in range(2):
+        assert rig.driver.step()
+    assert rig.s1.cancel_keys and observations
 
 
 def test_cooperative_observations_allow_ready_dispatch_and_verification(rig):

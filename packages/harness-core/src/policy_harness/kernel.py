@@ -4,6 +4,7 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from sqlite3 import Row
+from time import time_ns
 from typing import TYPE_CHECKING, Any, Generic, Literal, Protocol, TypeVar, cast
 
 from .contracts.operations import UncertainTransport, Valid
@@ -184,6 +185,7 @@ Settlement = Callable[[str, int], bool]
 ProgressPolicy = Key[Callable[["Tx", Row, str], None]]("progress_policy")
 
 
+CancelSettlement = Key[Callable[[], bool]]("cancel_settlement")
 Binding = Key[ToolBinding]("binding")
 Inspect = Key[ChangeCheck]("inspect")
 Settled = Key[Settlement]("settled")
@@ -277,6 +279,7 @@ def ordered(nodes: Sequence[Node], available: set[str]) -> tuple[Node, ...]:
 
 class Assembly:
     def __init__(self, modules: Sequence[HarnessModule], core: HarnessModule) -> None:
+        self.now: Callable[[], int] = time_ns
         self.modules = tuple(sorted(modules, key=lambda m: (m.priority, m.name)))
         if len({m.name for m in modules}) != len(modules):
             raise ValueError("duplicate harness module")

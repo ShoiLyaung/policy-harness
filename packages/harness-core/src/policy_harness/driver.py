@@ -7,6 +7,7 @@ from concurrent.futures import Future
 from dataclasses import asdict
 
 from .binding import validate_payload
+from .cancel import Cancellation
 from .canonical import jcs_bytes
 from .context import Measurement
 from .contracts.errors import LocalContractError
@@ -14,6 +15,7 @@ from .contracts.operations import Correlation, Valid
 from .evidence import CoreEvidence, qualified_live_read
 from .executor import Executor
 from .kernel import (
+    CancelSettlement,
     HistoryMatches,
     Inspect,
     Kernel,
@@ -64,10 +66,31 @@ class Driver:
         self.history_matches = services.bindings.get(
             HistoryMatches, evidence.history_matches
         )
+        self.stops = Cancellation(services)
+        self.finalize = services.bindings.get(CancelSettlement, self.stops.finalize)
         self.kernel = kernel if isinstance(kernel, Kernel) else kernel(self.lanes())
 
     def lanes(self) -> tuple[LaneSpec, ...]:
         return (
+            LaneSpec(
+                "core.initial_cancel",
+                "pre",
+                30,
+                lambda t: t.has("after_control") and self.stops.step("send"),
+            ),
+            lane(
+                "core.send_cancel",
+                50,
+                lambda: self.stops.step("send"),
+                "pre",
+            ),
+            lane("core.cancel_read", 100, lambda: self.stops.step("read")),
+            lane(
+                "core.quarantined_cancel",
+                131,
+                lambda: self.stops.step("quarantined_read"),
+            ),
+            lane("core.finalize_cancel", 180, self.finalize),
             lane("core.rejected", 140, lambda: self.rejected()),
             lane("core.poll", 150, lambda: self.poll()),
             lane("core.send", 190, self.executor.send),

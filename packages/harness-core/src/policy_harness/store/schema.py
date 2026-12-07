@@ -58,6 +58,17 @@ DDL = SchemaFragment(
 )
 
 
+CANCEL_REQUESTS = SchemaFragment(
+    "core.cancel",
+    ("core",),
+    (
+        """CREATE TABLE IF NOT EXISTS cancel_intents(inv TEXT PRIMARY KEY REFERENCES attempts,key TEXT UNIQUE NOT NULL,
+ payload BLOB NOT NULL,state TEXT NOT NULL,due INTEGER NOT NULL,suppressed INTEGER NOT NULL DEFAULT 0,
+ eid TEXT NOT NULL,requested_at INTEGER,receipt BLOB)""",
+    ),
+)
+
+
 def rekey_fences(tx: Tx) -> None:
     tx.db.execute("ALTER TABLE resource_fences RENAME TO old_fences")
     tx.db.execute(RESOURCE_FENCES)
@@ -76,6 +87,15 @@ def rekey_fences(tx: Tx) -> None:
 def body_version(tx: Tx) -> None:
     tx.db.execute(
         "ALTER TABLE attempts ADD COLUMN body_version INTEGER NOT NULL DEFAULT 0"
+    )
+
+
+def upgrade_cancel(tx: Tx) -> None:
+    tx.db.execute("ALTER TABLE cancel_intents ADD COLUMN eid TEXT")
+    tx.db.execute("ALTER TABLE cancel_intents ADD COLUMN requested_at INTEGER")
+    tx.db.execute("ALTER TABLE cancel_intents ADD COLUMN receipt BLOB")
+    tx.db.execute(
+        "UPDATE cancel_intents SET eid=(SELECT eid FROM attempts WHERE attempts.inv=cancel_intents.inv)"
     )
 
 
@@ -103,6 +123,15 @@ def repair_progress(tx: Tx) -> None:
         )
 
 
+def repair_fenced_executions(tx: Tx) -> None:
+    for inv, eid in tx.rows(
+        "SELECT a.inv,a.eid FROM attempts a JOIN outbox o USING(inv) LEFT JOIN cancel_intents i USING(inv) "
+        "WHERE o.frozen=1 AND a.eid IS NOT NULL AND i.inv IS NULL "
+        "AND a.state IN ('CREATE_POSSIBLY_SENT','RECONCILING','DISPATCHED') ORDER BY a.rowid"
+    ):
+        tx.ensure_cancel(inv, eid)
+
+
 def restart_ledger(tx: Tx) -> None:
     tx.db.execute("DELETE FROM resume_checks")
     tx.db.execute(
@@ -118,6 +147,7 @@ def restart_ledger(tx: Tx) -> None:
 
 
 def bind_connection(registrar: Registrar) -> None:
+    registrar.on_open.append(OpenHook("driver_start", 81, repair_fenced_executions))
     registrar.on_open.append(OpenHook("connection", 61, repair_active))
     registrar.on_open.append(OpenHook("connection", 80, repair_progress))
     registrar.on_open.append(
@@ -126,8 +156,18 @@ def bind_connection(registrar: Registrar) -> None:
 
 
 def core_schema() -> HarnessModule:
-    schema = (DDL,)
+    schema = (DDL, CANCEL_REQUESTS)
     migrations = (
+        Migration(
+            "core.cancel_requests",
+            ("core.cancel",),
+            lambda db: (
+                not db.one(
+                    "SELECT 1 FROM pragma_table_info('cancel_intents') WHERE name='eid'"
+                )
+            ),
+            upgrade_cancel,
+        ),
         Migration(
             "10.body_version",
             ("core",),

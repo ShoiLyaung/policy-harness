@@ -64,6 +64,7 @@ class Harness:
         settings = config or Settings()
         parts = discover() if modules is None else modules
         assembly = Assembly(parts, core_schema())
+        assembly.now = lambda: ports.clock.now().t
         store = Store.connect(
             path, ids or IdSource(settings.seed), assembly, active=True
         )

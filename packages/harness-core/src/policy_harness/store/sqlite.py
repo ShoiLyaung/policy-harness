@@ -167,6 +167,10 @@ class Tx(ConnectionView):
             "UPDATE attempts SET admission=?,state=?,eid=?,view='CURRENT',poll_at=CASE WHEN ?='REJECTED' THEN 0 ELSE poll_at END WHERE inv=?",
             (status, state, eid, status, a["inv"]),
         )
+        if eid and self.one(
+            "SELECT 1 FROM outbox WHERE inv=? AND frozen=1", (a["inv"],)
+        ):
+            self.ensure_cancel(a["inv"], eid)
         return True
 
     def apply_execution(self, attempt: sqlite3.Row, reply: Valid[Execution]) -> bool:
@@ -240,11 +244,30 @@ class Tx(ConnectionView):
             self.emit(
                 TerminalLedgerObserved(a, value["state"], value["cancel"]["state"])
             )
+            # A terminal GET resolves outstanding sends even when the POST
+            # reply was lost. Preserve any richer settlement projection.
+            self.db.execute(
+                "UPDATE cancel_intents SET state=CASE WHEN state IN ('READY','READ') THEN 'REGISTERED' ELSE state END, "
+                "receipt=coalesce(receipt,?) WHERE inv=?",
+                (jcs_bytes(value), a["inv"]),
+            )
         return True
+
+    def ensure_cancel(self, inv: str, eid: str) -> None:
+        if self.one("SELECT 1 FROM cancel_intents WHERE inv=?", (inv,)):
+            return
+        key = self.new("cancel")
+        payload = jcs_bytes(
+            {"protocol_version": "1.0.0", "execution_id": eid, "idempotency_key": key}
+        )
+        self.db.execute(
+            "INSERT INTO cancel_intents(inv,eid,key,payload,requested_at,state,due) VALUES(?,?,?,?,?,'READY',0)",
+            (inv, eid, key, payload, self.assembly.now()),
+        )
 
     def fence_attempts(self, task: str) -> None:
         for (inv,) in self.rows(
-            "SELECT inv FROM attempts WHERE task=? AND state='FROZEN' AND eid IS NULL ORDER BY rowid",
+            "SELECT inv FROM attempts WHERE task=? AND state NOT IN ('CLOSED','ABSENT','REJECTED') ORDER BY rowid",
             (task,),
         ):
             self.fence_outbox(task, inv)
@@ -255,6 +278,13 @@ class Tx(ConnectionView):
         changed = self.db.execute(
             "UPDATE outbox SET frozen=1 WHERE inv=? AND frozen=0", (inv,)
         )
+        live = self.one(
+            "SELECT eid FROM attempts WHERE inv=? AND eid IS NOT NULL "
+            "AND state NOT IN ('CLOSED','VERIFY','REJECTED','ABSENT','BLOCKED')",
+            (inv,),
+        )
+        if live:
+            self.ensure_cancel(inv, live["eid"])
         self.emit(OutboxFenceExamined(task, inv, bool(changed.rowcount)))
         return bool(changed.rowcount)
 
@@ -356,6 +386,10 @@ class Store(ConnectionView):
         if inv is not None:
             sql += "UNION ALL SELECT payload FROM outbox WHERE key=? OR inv=?"
             args += (key, inv)
+
+        else:
+            sql += "UNION ALL SELECT payload FROM cancel_intents WHERE key=?"
+            args += (key,)
 
         def matches() -> list[sqlite3.Row]:
             rows = self.rows(sql, args)
