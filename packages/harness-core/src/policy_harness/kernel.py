@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Generic, Literal, Protocol, TypeVar, cast
 from .contracts.operations import UncertainTransport, Valid
 from .model import Document, GapReport
 from .ports import (
+    AttemptDispatch,
     BoundCall,
     Candidate,
     DispatchGuard,
@@ -199,6 +200,8 @@ class Faults:
 
 
 class Services:
+    dispatch: AttemptDispatch
+
     def __init__(
         self,
         store: Store,

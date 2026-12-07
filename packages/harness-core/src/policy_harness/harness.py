@@ -1,17 +1,24 @@
 from __future__ import annotations
 
 import pkgutil
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
 
+from .api import CoreAPI
+from .binding import StaticBinding, StaticClosure, StaticProfiles
 from .contracts.operations import Operations
 from .driver import Driver
+from .executor import Executor
 from .kernel import (
     Assembly,
+    Binding,
+    GuardSpec,
     HarnessModule,
     Kernel,
+    LaneSpec,
     Services,
 )
 from .ports import Ports
@@ -37,6 +44,7 @@ def passive_assembly() -> Assembly:
 
 @dataclass
 class Harness:
+    api: CoreAPI
     store: Store
     driver: Driver
     services: Services
@@ -66,21 +74,56 @@ class Harness:
                 freeze_mutation=store.freeze_mutation,
             )
             services = Services(store, ports, client, settings, bindings)
+            default = StaticBinding(
+                ports,
+                settings.options.get(StaticProfiles, ()),
+                settings.options.get(StaticClosure, {}),
+                settings.age_ms,
+            )
+            executor = Executor(services, default)
+            services.dispatch = executor
             registrar = assembly.registrar
             for module in assembly.modules:
                 if module.bind is not None:
                     module.bind(services, registrar)
-            driver = Driver(Kernel(registrar.lanes, registrar.policies))
+            executor.binding = services.bindings.get(Binding, default)
+            guards = list(registrar.guards)
+            if isinstance(executor.binding, StaticBinding):
+                guards.extend(
+                    (
+                        GuardSpec("admit", 10, "static", executor.binding),
+                        GuardSpec("allow_send", 10, "static", executor.binding),
+                    )
+                )
+            executor.install(guards)
+
+            def schedule(core: tuple[LaneSpec, ...]) -> Kernel:
+                return Kernel(
+                    [*core, *registrar.lanes],
+                    registrar.policies,
+                )
+
+            driver = Driver(services, executor, schedule)
             for start in registrar.startup:
                 start()
             for hooks in assembly.start_groups():
                 with store.transaction() as tx:
                     for hook in hooks:
                         hook.run(tx)
-            return cls(store, driver, services, path)
+            return cls(
+                CoreAPI(store, contracts=ports.contracts), store, driver, services, path
+            )
         except BaseException:
             store.close()
             raise
+
+    @contextmanager
+    def open_api_connection(self) -> Iterator[CoreAPI]:
+        store = Store.open(self.path, self.store.ids, assembly=self.store.assembly)
+        try:
+            yield CoreAPI(store, contracts=self.services.ports.contracts)
+        finally:
+            store.close()
 
     def close(self) -> None:
         self.store.close()

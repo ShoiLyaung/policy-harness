@@ -242,6 +242,14 @@ class Tx(ConnectionView):
             )
         return True
 
+    def fence_attempts(self, task: str) -> None:
+        for (inv,) in self.rows(
+            "SELECT inv FROM attempts WHERE task=? AND state='FROZEN' AND eid IS NULL ORDER BY rowid",
+            (task,),
+        ):
+            self.fence_outbox(task, inv)
+        self.withdraw_frozen(task)
+
     def fence_outbox(self, task: str, inv: str) -> bool:
         """Record a new fence and its effect on any in-flight END in the same transaction."""
         changed = self.db.execute(

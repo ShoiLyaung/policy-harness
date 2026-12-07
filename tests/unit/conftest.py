@@ -3,7 +3,7 @@ import random
 from pathlib import Path
 
 import pytest
-from policy_harness.runtime import IdSource, ManualClock, Stamp
+from policy_harness.runtime import IdSource, ManualClock, Settings, Stamp
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -72,6 +72,40 @@ def port():
     from policy_harness.s1.port import S1Transport
 
     return Mock(spec=S1Transport)
+
+
+@pytest.fixture
+def rig_modules():
+    return None
+
+
+@pytest.fixture
+def original_pick():
+    return False
+
+
+@pytest.fixture
+def rig_config():
+    return Settings()
+
+
+@pytest.fixture
+def rig(tmp_path, contracts, clock, ids, rig_modules, original_pick, rig_config):
+    from .fakes.rig import Rig
+
+    instance = Rig(
+        tmp_path / "core.sqlite",
+        contracts,
+        clock,
+        ids,
+        rig_modules,
+        original_pick=original_pick,
+        config=rig_config,
+    )
+    try:
+        yield instance
+    finally:
+        instance.store.close()
 
 
 @pytest.fixture

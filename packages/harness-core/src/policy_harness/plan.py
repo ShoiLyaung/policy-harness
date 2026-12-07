@@ -1,8 +1,10 @@
-from concurrent.futures import Future
+from collections.abc import Callable, Mapping
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Protocol
 
 from .model import Document
+from .runtime import Key
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,37 @@ class Snapshot:
     intent: Document
 
 
+SnapshotBuilder = Key[Callable[[str, int, Document], Snapshot]]("snapshot_builder")
+
+
 class Planner(Protocol):
     def request(self, snapshot: Snapshot) -> Future[PlanGraph]: ...
     def poll(self, ticket: Future[PlanGraph]) -> PlanGraph | None: ...
+
+
+class FixedPlanner:
+    def __init__(self, graphs: Mapping[int, PlanGraph]) -> None:
+        self.graphs = graphs
+
+    def request(self, snapshot: Snapshot) -> Future[PlanGraph]:
+        ticket: Future[PlanGraph] = Future()
+        ticket.set_result(self.graphs[snapshot.revision])
+        return ticket
+
+    def poll(self, ticket: Future[PlanGraph]) -> PlanGraph | None:
+        return ticket.result() if ticket.done() else None
+
+
+class ThreadPlanner:
+    def __init__(self, plan: Callable[[Snapshot], PlanGraph]) -> None:
+        self.plan = plan
+        self.worker = ThreadPoolExecutor(max_workers=1)
+
+    def request(self, snapshot: Snapshot) -> Future[PlanGraph]:
+        return self.worker.submit(self.plan, snapshot)
+
+    def poll(self, ticket: Future[PlanGraph]) -> PlanGraph | None:
+        return ticket.result() if ticket.done() else None
+
+    def close(self) -> None:
+        self.worker.shutdown(cancel_futures=True)
