@@ -34,7 +34,7 @@
       "type": "object",
       "properties": {
         "needs": {
-          "type": "array",
+          "type": "array", "x-uniqueBy": ["slot"],
           "items": {
             "type": "object",
             "properties": {
@@ -53,7 +53,7 @@
                 "minItems": 1
               },
               "argument_bindings": {
-                "type": "array",
+                "type": "array", "x-uniqueBy": ["argument"],
                 "items": {
                   "type": "object",
                   "properties": {
@@ -168,7 +168,7 @@
         "temporal_form": {"enum": ["EVENT", "TRANSIENT", "SUSTAINED", "DELIBERATIVE", "IDLE"]},
         "composition": {"enum": ["ATOMIC", "PROVIDER_COMPOSITE", "EXPANDABLE"]},
         "resources": {
-          "type": "array",
+          "type": "array", "x-uniqueBy": ["role"],
           "items": {
             "type": "object",
             "properties": {
@@ -196,6 +196,7 @@
           }
         },
         "contact": {
+          "default": {"regime": "NONE", "payload": "NONE"},
           "type": "object",
           "properties": {
             "regime": {"enum": ["NONE", "MAKING", "SUSTAINED", "CONSTRAINED", "BREAKING"]},
@@ -236,7 +237,7 @@
           "minItems": 1
         },
         "state_left": {
-          "type": "array",
+          "type": "array", "x-uniqueBy": ["role"],
           "items": {
             "type": "object",
             "properties": {
@@ -258,7 +259,7 @@
           }
         },
         "expansion_hints": {
-          "type": "array",
+          "type": "array", "x-uniqueBy": ["node_id"],
           "items": {
             "type": "object",
             "properties": {
@@ -281,7 +282,6 @@
         "composition",
         "resources",
         "information",
-        "contact",
         "grounding",
         "preconditions",
         "effects",

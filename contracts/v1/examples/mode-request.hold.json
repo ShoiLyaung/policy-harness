@@ -14,6 +14,6 @@
   "reason_code": "coord/wait",
   "related_execution_id": "exec.r1.01",
   "event_ref": "event.correction.01",
-  "issued_at": {"t": 1300000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
-  "start_deadline": {"t": 1400000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1}
+  "issued_at": {"t": "1300000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "start_deadline": {"t": "1400000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1}
 }

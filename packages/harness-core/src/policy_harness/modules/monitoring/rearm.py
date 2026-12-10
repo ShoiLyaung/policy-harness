@@ -209,14 +209,14 @@ class Budgets(Guard):
         }
         if brief_id is not None:
             expected["brief_id"] = brief_id
-        at = Stamp(**msg["captured_at"])
+        at = Stamp.from_wire(msg["captured_at"])
         valid = (
             witness is not None
             and all(witness.get(k) == v for k, v in expected.items())
             and msg["source"]["id"] != row["publisher"]
             and witness.get("before") != witness.get("after")
             and definitely_before(
-                Stamp(**json.loads(row["at"])), at, self.services.clock
+                Stamp.from_wire(json.loads(row["at"])), at, self.services.clock
             )
             and is_fresh(
                 at,

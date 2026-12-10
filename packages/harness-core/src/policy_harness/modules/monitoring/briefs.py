@@ -176,7 +176,7 @@ class BriefScheduler:
                 seq, payload = pending["seq"], pending["message"]
         if operation == "REFRESH":
             self.sink.push(payload)
-            return Stamp(**json.loads(payload)["valid_until"])
+            return Stamp.from_wire(json.loads(payload)["valid_until"])
         self.control_attempts += 1
         try:
             self.sink.push(payload)
@@ -227,7 +227,7 @@ class BriefScheduler:
                 message_id=tx.new("control"),
                 command_seq=command_seq,
                 issued_at=stamp(now),
-                reason_code="harness/phase_closed",
+                reason_code="x-s2/phase_closed",
             )
             schema, state = "brief-control", "ENDED"
         else:
@@ -298,7 +298,7 @@ class BriefGuard(Guard):
                 inv["invocation_id"],
                 brief["brief_id"],
                 jcs_bytes(brief),
-                inv["issued_at"]["t"],
+                int(inv["issued_at"]["t"]),
             ),
         )
 

@@ -9,7 +9,6 @@ from ..fakes.faults import lost
 def test_each_proven_absence_resolves_and_task_success_is_verified(
     rig, monkeypatch, parallel
 ):
-    from copy import deepcopy
     from dataclasses import replace
 
     from policy_harness.plan import FixedPlanner, PlanGraph, PlanNode
@@ -35,12 +34,7 @@ def test_each_proven_absence_resolves_and_task_success_is_verified(
     rig.dispatch.send()
     if parallel:
         # Unknown dispatches on main fence every shared resource, including OBSERVE.
-        sensor = deepcopy(
-            next(r for r in rig.s0.profile["resources"] if r["resource_id"] == "E")
-        )
-        sensor["resource_id"] = "camera.second"
-        rig.s0.profile["resources"].append(sensor)
-        rig.world.roles["camera"] = sensor["resource_id"]
+        rig.world.bind_additional_camera("camera.second")
         rig.s1.faults["createExecution"].append(("before", lost()))
     rig.driver.run_until_idle()
     rig.clock.advance(2_000_000_000)

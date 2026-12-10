@@ -44,7 +44,7 @@ def qualified_live_read(
         or live["boot_fenced"]
         or live["body_ref"] != inv["body_ref"]
         or live["protection_epoch"] != inv["safety"]["expected_protection_epoch"]
-        or not is_fresh(Stamp(**live["captured_at"]), age_ms * 1_000_000, clock)
+        or not is_fresh(Stamp.from_wire(live["captured_at"]), age_ms * 1_000_000, clock)
     ):
         return False
     rows = resource_index(live["resources"])
@@ -142,7 +142,9 @@ class CoreEvidence:
             or snap["source"]["id"] != hist["source"]["id"]
             or snap["boot_fenced"]
             or not is_fresh(
-                Stamp(**snap["captured_at"]), self.age_ms * 1_000_000, self.ports.clock
+                Stamp.from_wire(snap["captured_at"]),
+                self.age_ms * 1_000_000,
+                self.ports.clock,
             )
             or any(
                 r["disposition"] == "QUARANTINED"

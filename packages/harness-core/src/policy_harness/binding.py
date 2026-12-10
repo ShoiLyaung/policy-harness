@@ -215,6 +215,10 @@ class StaticBinding(Guard):
         card = self.pins.pinned(digest)
         semantics = card["semantics"]
         try:
+            self.ports.contracts.validate(
+                "./schemas/common.schema.json#/$defs/CoreEvidence", snap
+            )
+            self.ports.contracts.validate("./schemas/body-profile.schema.json", body)
             body_ref = {k: body[k] for k in ("body_id", "profile_revision")}
             resources = {r["resource_id"]: r for r in body["resources"]}
             profiles = {p["profile_id"] for p in body["s0_profiles"]}
@@ -224,7 +228,7 @@ class StaticBinding(Guard):
                 or snap["availability"] != "AVAILABLE"
                 or snap["boot_fenced"]
                 or not is_fresh(
-                    Stamp(**snap["captured_at"]),
+                    Stamp.from_wire(snap["captured_at"]),
                     self.age_ms * 1_000_000,
                     self.ports.clock,
                 )
@@ -295,7 +299,7 @@ class StaticBinding(Guard):
                     "./schemas/common.schema.json#/$defs/EntityRef", entity
                 )
                 if not is_fresh(
-                    Stamp(**entity["observed_at"]),
+                    Stamp.from_wire(entity["observed_at"]),
                     self.age_ms * 1_000_000,
                     self.ports.clock,
                 ):

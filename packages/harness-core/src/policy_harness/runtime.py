@@ -1,9 +1,13 @@
 """Time comparisons and identity allocation at the Core boundary."""
 
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Generic, Protocol, TypeVar, cast
+from typing import Any, Generic, Protocol, TypeVar, cast
 from uuid import NAMESPACE_URL, uuid4, uuid5
+
+from .contracts.patterns import compile_pattern
 
 T = TypeVar("T")
 
@@ -54,7 +58,7 @@ class Settings:
 
 
 def _require_identifier(value: str) -> None:
-    if not value or any(c.isspace() for c in value):
+    if not compile_pattern(r"^[^\s]+$").fullmatch(value):
         raise ValueError("expected a nonempty identifier without whitespace")
 
 
@@ -64,9 +68,16 @@ class Stamp:
     clock_domain: str
     uncertainty_ms: int | None = None
 
+    @classmethod
+    def from_wire(cls, value: Mapping[str, Any]) -> "Stamp":
+        token = value["t"]
+        if not isinstance(token, str) or not re.fullmatch(r"0|[1-9][0-9]{0,19}", token):
+            raise ValueError("invalid decimal timestamp")
+        return cls(int(token), value["clock_domain"], value.get("uncertainty_ms"))
+
     def __post_init__(self) -> None:
-        if self.t < 0 or (self.uncertainty_ms or 0) < 0:
-            raise ValueError("timestamp and uncertainty must be nonnegative")
+        if not 0 <= self.t < 2**64 or (self.uncertainty_ms or 0) < 0:
+            raise ValueError("expected uint64 nanoseconds and nonnegative uncertainty")
         _require_identifier(self.clock_domain)
 
 

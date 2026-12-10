@@ -6,18 +6,18 @@
       "type": "object",
       "properties": {
         "targets": {
-          "type": "array",
+          "type": "array", "x-uniqueBy": ["entity_id"],
           "items": {"$ref": "common.schema.json#/$defs/EntityRef"},
           "uniqueItems": true,
           "minItems": 1
         },
         "forbidden_targets": {
-          "type": "array",
+          "type": "array", "x-uniqueBy": ["entity_id"],
           "items": {"$ref": "common.schema.json#/$defs/EntityRef"},
           "uniqueItems": true
         },
         "destinations": {
-          "type": "array",
+          "type": "array", "x-uniqueBy": ["entity_id"],
           "items": {"$ref": "common.schema.json#/$defs/EntityRef"},
           "uniqueItems": true,
           "minItems": 1

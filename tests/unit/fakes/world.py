@@ -21,6 +21,21 @@ class FakeWorld:
         self.retry_allowed = False
         self.path_clear = True
 
+    def bind_additional_camera(self, rid):
+        profile = self.s0.profile
+        source = self.roles["camera"]
+        resource = next(r for r in profile["resources"] if r["resource_id"] == source)
+        profile["resources"].append({**deepcopy(resource), "resource_id": rid})
+        profile["sensors"].append(
+            {
+                "sensor_id": rid + ".vision",
+                "resource_id": rid,
+                "information": ["POSE", "VISUAL_SEMANTIC"],
+                "available": True,
+            }
+        )
+        self.roles["camera"] = rid
+
     def fact(self, value):
         self.observed += 1
         return Measurement(

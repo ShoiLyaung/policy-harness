@@ -124,8 +124,8 @@ def register_body(body):
     return rs
 
 
-resource_kinds = set(schemas["common.schema.json"]["$defs"]["ResourceKind"]["enum"])
-information_kinds = set(schemas["common.schema.json"]["$defs"]["InformationKind"]["enum"])
+resource_kinds = set(schemas["common.schema.json"]["$defs"]["ResourceKind"]["anyOf"][0]["enum"])
+information_kinds = set(schemas["common.schema.json"]["$defs"]["InformationKind"]["anyOf"][0]["enum"])
 primary_fields = set(
     "profile_id resource_kind information_kind measurement_method sensing_location contact_localization available quantity raw_units raw_type raw_range channel_ids".split()
 )

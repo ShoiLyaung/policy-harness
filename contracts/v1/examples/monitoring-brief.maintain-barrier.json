@@ -14,10 +14,10 @@
   },
   "expected_protection_epoch": 3,
   "command_seq": 1,
-  "issued_at": {"t": 1010000000, "clock_domain": "sim.trial-01"},
-  "sent_at": {"t": 1010000000, "clock_domain": "sim.trial-01"},
-  "valid_from": {"t": 1010000000, "clock_domain": "sim.trial-01"},
-  "valid_until": {"t": 1610000000, "clock_domain": "sim.trial-01"},
+  "issued_at": {"t": "1010000000", "clock_domain": "sim.trial-01"},
+  "sent_at": {"t": "1010000000", "clock_domain": "sim.trial-01"},
+  "valid_from": {"t": "1010000000", "clock_domain": "sim.trial-01"},
+  "valid_until": {"t": "1610000000", "clock_domain": "sim.trial-01"},
   "clauses": [
     {
       "clause_id": "right_retention",
@@ -83,5 +83,5 @@
       "arming_grace_policy_ref": "grace.progress_duration@1"
     }
   ],
-  "content_digest": "sha256:49e6f73a8762399e94fcad188d967482ca7ec139d291a7682228262f10ac91c1"
+  "content_digest": "sha256:71b1cb70ad13ea8f5b17e2d225d849466bf94aa444742b83856bc7ffb1b65b9e"
 }

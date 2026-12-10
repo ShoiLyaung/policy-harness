@@ -27,12 +27,12 @@
     "body_ref": {"$ref": "common.schema.json#/$defs/BodyRef"},
     "params": {"$ref": "common.schema.json#/$defs/ProviderPayload"},
     "bindings": {
-      "type": "array",
+      "type": "array", "x-uniqueBy": ["role"],
       "items": {"$ref": "common.schema.json#/$defs/ResourceBinding"},
       "uniqueItems": true
     },
-    "targets": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/EntityRef"}},
-    "forbidden_targets": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/EntityRef"}},
+    "targets": {"type": "array", "x-uniqueBy": ["entity_id"], "items": {"$ref": "common.schema.json#/$defs/EntityRef"}},
+    "forbidden_targets": {"type": "array", "x-uniqueBy": ["entity_id"], "items": {"$ref": "common.schema.json#/$defs/EntityRef"}},
     "observation_refs": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/Id"}, "uniqueItems": true},
     "timeout": {
       "type": "object",
@@ -93,6 +93,7 @@
       "properties": {
         "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
         "invocation_id": {"$ref": "common.schema.json#/$defs/Id"},
+        "idempotency_key": {"$ref": "common.schema.json#/$defs/Id"},
         "status": {"enum": ["PENDING", "REJECTED", "ADMITTED", "ABSENT"]},
         "execution_id": {"$ref": "common.schema.json#/$defs/Id"},
         "reason_code": {"$ref": "common.schema.json#/$defs/ReasonCode"}

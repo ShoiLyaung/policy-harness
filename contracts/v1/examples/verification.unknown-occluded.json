@@ -5,7 +5,7 @@
   "task_id": "task.cups",
   "goal_revision": 2,
   "verifier_ref": {"id": "verify.effects", "version": "1"},
-  "evaluated_at": {"t": 6600000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "evaluated_at": {"t": "6600000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
   "checks": {
     "accepted": "TRUE",
     "terminated": "TRUE",

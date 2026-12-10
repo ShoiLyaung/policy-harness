@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "reason-codes.schema.json",
+  "description": "Registered public reason codes mapped to their HTTP problem status, or null for protocol records.",
+  "type": "object",
+  "minProperties": 1,
+  "propertyNames": {
+    "$ref": "schemas/common.schema.json#/$defs/ReasonCode"
+  },
+  "additionalProperties": {
+    "enum": [
+      null,
+      400,
+      401,
+      403,
+      404,
+      409,
+      429,
+      500,
+      503,
+      504
+    ]
+  }
+}

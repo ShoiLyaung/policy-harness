@@ -4,10 +4,14 @@
   "type": "object",
   "properties": {
     "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
+    "embodiment_profiles": {
+      "type": "array", "minItems": 1, "uniqueItems": true,
+      "items": {"$ref": "common.schema.json#/$defs/Id", "pattern": "^[a-z][a-z0-9-]*@(0|[1-9][0-9]*)$"}
+    },
     "body_id": {"$ref": "common.schema.json#/$defs/Id"},
     "profile_revision": {"$ref": "common.schema.json#/$defs/Id"},
     "resources": {
-      "type": "array",
+      "type": "array", "x-uniqueBy": ["resource_id"],
       "items": {
         "type": "object",
         "properties": {
@@ -38,13 +42,13 @@
       "minItems": 1
     },
     "compatible_combinations": {
-      "type": "array",
+      "type": "array", "x-uniqueBy": ["combination_id"],
       "items": {
         "type": "object",
         "properties": {
           "combination_id": {"$ref": "common.schema.json#/$defs/Id"},
           "bindings": {
-            "type": "array",
+            "type": "array", "x-uniqueBy": ["role"],
             "items": {"$ref": "common.schema.json#/$defs/ResourceBinding"},
             "minItems": 1,
             "uniqueItems": true
@@ -56,7 +60,7 @@
       }
     },
     "sensors": {
-      "type": "array",
+      "type": "array", "x-uniqueBy": ["sensor_id"],
       "items": {
         "type": "object",
         "properties": {
@@ -77,7 +81,7 @@
           "sensing_location": {"enum": ["CONTACT_SURFACE", "ACTUATOR_AXIAL", "JOINT_TORQUE", "UNSPECIFIED"]},
           "contact_localization": {"type": "boolean"},
           "channels": {
-            "type": "array", "items": {"$ref": "#/$defs/SensorChannel"}, "minItems": 1, "uniqueItems": true
+            "type": "array", "x-uniqueBy": ["channel_id"], "items": {"$ref": "#/$defs/SensorChannel"}, "minItems": 1, "uniqueItems": true
           },
           "latency": {"$ref": "#/$defs/SensorLatency"},
           "rate": {"$ref": "#/$defs/SensorRate"},
@@ -123,7 +127,7 @@
       }
     },
     "s0_profiles": {
-      "type": "array",
+      "type": "array", "x-uniqueBy": ["profile_id"],
       "items": {
         "type": "object",
         "properties": {

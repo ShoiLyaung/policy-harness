@@ -65,6 +65,9 @@ def test_registry_resolver_provider_metadata_and_resource_names(rig):
             resource["parent_resource_id"] = "alias." + resource["parent_resource_id"]
     for sensor in rig.s0.profile["sensors"]:
         sensor["resource_id"] = "alias." + sensor["resource_id"]
+        for channel in sensor.get("channels", []):
+            if "measured_resource_id" in channel:
+                channel["measured_resource_id"] = "alias." + channel["measured_resource_id"]
     rig.world.roles = {name: "alias." + rid for name, rid in rig.world.roles.items()}
     resolver = Resolver(rig.registry, auth, rig.clock)
     bound = resolver.resolve(node, rig.world.context("", "", 1, rig.intent), rig.intent)

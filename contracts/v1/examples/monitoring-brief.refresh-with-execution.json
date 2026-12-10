@@ -20,10 +20,10 @@
   },
   "expected_protection_epoch": 3,
   "command_seq": 1,
-  "issued_at": {"t": 1010000000, "clock_domain": "sim.trial-01"},
-  "sent_at": {"t": 1120000000, "clock_domain": "sim.trial-01"},
-  "valid_from": {"t": 1010000000, "clock_domain": "sim.trial-01"},
-  "valid_until": {"t": 1750000000, "clock_domain": "sim.trial-01"},
+  "issued_at": {"t": "1010000000", "clock_domain": "sim.trial-01"},
+  "sent_at": {"t": "1120000000", "clock_domain": "sim.trial-01"},
+  "valid_from": {"t": "1010000000", "clock_domain": "sim.trial-01"},
+  "valid_until": {"t": "1750000000", "clock_domain": "sim.trial-01"},
   "clauses": [
     {
       "clause_id": "target_identity",
@@ -43,7 +43,7 @@
                 "quaternion_xyzw": [0, 0, 0, 1]
               }
             },
-            "observed_at": {"t": 1000000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+            "observed_at": {"t": "1000000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
             "source": {"id": "head.camera", "boot_id": "camera.01"},
             "attributes": {"class": "cup", "color": "red"}
           }
@@ -61,7 +61,7 @@
                 "quaternion_xyzw": [0, 0, 0, 1]
               }
             },
-            "observed_at": {"t": 1000000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+            "observed_at": {"t": "1000000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
             "source": {"id": "head.camera", "boot_id": "camera.01"},
             "attributes": {"class": "cup", "color": "blue"}
           }
@@ -139,5 +139,5 @@
     "capability_revision": "3",
     "schema_digest": "sha256:aea74cb19ef2c43cfb8a92bf021f2bab95ab2a20a8bebe6d80f4050ae3005b17"
   },
-  "content_digest": "sha256:4bc97c806b9d7b1c2376aa2f67486967db925354221e79161d1f4646857d0628"
+  "content_digest": "sha256:a99afafd41c5f0b344a5e472d381698302d028ac087b41c49104dbf2d0f258df"
 }

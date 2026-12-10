@@ -13,7 +13,7 @@ def test_briefs_periodic_identity(rig):
         for r in refreshes
     )
     assert all(r["phase"]["execution_id"] for r in refreshes)
-    assert refreshes[-1]["sent_at"]["t"] > first["sent_at"]["t"]
+    assert int(refreshes[-1]["sent_at"]["t"]) > int(first["sent_at"]["t"])
     rig.s1.auto_finish = True
     rig.until(lambda: rig.api.query_task("operator", rig.task)["state"] == "SUCCESS")
     rig.driver.run_until_idle()
@@ -61,8 +61,12 @@ def test_first_push_time_and_lease_recheck(rig, slow_boundary):
     rig.dispatch.send()
     assert len(rig.monitor.messages) == 2
     first, second = rig.monitor.messages
-    assert first["sent_at"]["t"] == original["issued_at"]["t"] + 50
-    assert second["sent_at"]["t"] == rig.clock.now().t < second["valid_until"]["t"]
+    assert int(first["sent_at"]["t"]) == int(original["issued_at"]["t"]) + 50
+    assert (
+        int(second["sent_at"]["t"])
+        == rig.clock.now().t
+        < int(second["valid_until"]["t"])
+    )
     for msg in (first, second):
         assert all(
             msg[k] == original[k]

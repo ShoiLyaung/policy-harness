@@ -76,7 +76,7 @@ class FakeMonitor:
         m = json.loads(message)
         if m.get("operation"):
             return
-        if m["sent_at"]["t"] < self.boot_time:
+        if int(m["sent_at"]["t"]) < self.boot_time:
             self.local_audit["drop"].append((m["producer"]["sequence"], m))
         else:
             self.local_audit["fresh"].append((m["producer"]["sequence"], m))

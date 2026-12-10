@@ -1,0 +1,114 @@
+{
+  "protocol_version": "1.0.0",
+  "capability_id": "avatar.collect",
+  "capability_revision": "1",
+  "provider_id": "simulation",
+  "policy_version": "sim.1",
+  "schema_digest": "sha256:8c30e6da9f8ab8f19bb3c51660ca051601870ea4a649986e65aa262a6db8edc8",
+  "description": "Transfer a selected item into the virtual inventory.",
+  "interaction": "EXECUTION",
+  "parameter_schema": {
+    "type": "object",
+    "properties": {
+      "target_id": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "target_id"
+    ],
+    "additionalProperties": false
+  },
+  "result_schema": {
+    "type": "object",
+    "properties": {
+      "entity_id": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "body_requirements": {
+    "resource_kinds": [
+      "avatar/hands",
+      "avatar/inventory"
+    ],
+    "required_profiles": []
+  },
+  "monitoring_requirements": {
+    "needs": []
+  },
+  "semantics": {
+    "temporal_form": "TRANSIENT",
+    "composition": "ATOMIC",
+    "resources": [
+      {
+        "role": "hand",
+        "kind": "avatar/hands",
+        "access": "DRIVE",
+        "required": true
+      },
+      {
+        "role": "inventory",
+        "kind": "avatar/inventory",
+        "access": "OBSERVE",
+        "required": true
+      }
+    ],
+    "information": [
+      {
+        "kind": "avatar/items",
+        "source_role": "inventory",
+        "required": true
+      }
+    ],
+    "grounding": {
+      "target_params": [
+        "target_id"
+      ],
+      "accepted_kinds": [
+        "mask_ref",
+        "bbox",
+        "point_2d",
+        "pose_3d"
+      ]
+    },
+    "preconditions": [],
+    "effects": [
+      {
+        "predicate": {
+          "id": "avatar/collected@1",
+          "args": [
+            "$.target_id"
+          ]
+        },
+        "evidence_spec": "inventory-query@1"
+      }
+    ],
+    "state_left": [
+      {
+        "role": "hand",
+        "disposition": "RELEASED"
+      },
+      {
+        "role": "inventory",
+        "disposition": "RELEASED"
+      }
+    ]
+  },
+  "limits": {
+    "max_runtime_ms": 8000,
+    "start_within_ms": 700,
+    "safety_profiles": [
+      "session"
+    ]
+  },
+  "cancellation": {
+    "strategy": "STOP_AND_HOLD",
+    "max_quiesce_ms": 1200,
+    "fallback_profile": "session"
+  }
+}

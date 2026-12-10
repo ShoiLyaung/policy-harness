@@ -1,5 +1,6 @@
 """Replay the same single-attempt transaction boundaries on a file-backed Core store."""
 
+import json
 import random
 import sqlite3
 from contextlib import closing
@@ -16,7 +17,9 @@ def failure(status):
     return RawReply(
         status,
         "application/problem+json",
-        b'{"reason_code":"ledger/rejected","detail":"canceled"}',
+        json.dumps(
+            {"reason_code": "x-sim/fault", "status": status, "detail": "canceled"}
+        ).encode(),
     )
 
 
@@ -254,7 +257,7 @@ def test_transport_invariance_200_seeds(rig, monkeypatch, suppress):
             result["execution_id"],
             result["terminal_state"],
             result["reason_code"],
-        ) == (a["eid"], expected[0], "execution/finished")
+        ) == (a["eid"], expected[0], "x-sim/finished")
         assert {
             r["resource_id"]
             for r in result["resource_dispositions"]

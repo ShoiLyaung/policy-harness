@@ -5,6 +5,7 @@
   "properties": {
     "protocol_version": {"$ref": "common.schema.json#/$defs/ProtocolVersion"},
     "execution_id": {"$ref": "common.schema.json#/$defs/Id"},
+    "invocation_id": {"$ref": "common.schema.json#/$defs/Id"},
     "body_ref": {"$ref": "common.schema.json#/$defs/BodyRef"},
     "terminal_state": {"enum": ["SUCCEEDED", "FAILED", "CANCELED"]},
     "reason_code": {"$ref": "common.schema.json#/$defs/ReasonCode"},
@@ -30,7 +31,7 @@
     "evidence": {
       "type": "object",
       "properties": {
-        "observations": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/Observation"}},
+        "observations": {"type": "array", "x-uniqueBy": ["observation_id"], "items": {"$ref": "common.schema.json#/$defs/Observation"}},
         "controller_summary": {
           "type": "object",
           "properties": {
@@ -41,7 +42,7 @@
             "captured_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
             "activated": {"type": "boolean"},
             "resources": {
-              "type": "array",
+              "type": "array", "x-uniqueBy": ["resource_id"],
               "items": {
                 "type": "object",
                 "properties": {
@@ -110,7 +111,7 @@
       "additionalProperties": false
     },
     "resource_dispositions": {
-      "type": "array",
+      "type": "array", "x-uniqueBy": ["resource_id"],
       "items": {
         "type": "object",
         "properties": {

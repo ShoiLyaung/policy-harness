@@ -5,13 +5,13 @@
   "body_ref": {"body_id": "g1-inspire", "profile_revision": "3"},
   "state": "RUNNING",
   "revision": 2,
-  "admitted_at": {"t": 1020000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
-  "started_at": {"t": 1040000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
-  "updated_at": {"t": 1110000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "admitted_at": {"t": "1020000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "started_at": {"t": "1040000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "updated_at": {"t": "1110000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
   "progress": {
     "phase": "approach",
     "fraction": 0.4,
-    "observed_at": {"t": 1100000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1}
+    "observed_at": {"t": "1100000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1}
   },
   "leases": [
     {
@@ -21,7 +21,7 @@
       "execution_id": "exec.r1.01",
       "controller_epoch": 3,
       "generation": 11,
-      "expires_at": {"t": 1490000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1}
+      "expires_at": {"t": "1490000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1}
     },
     {
       "resource_id": "RH",
@@ -30,7 +30,7 @@
       "execution_id": "exec.r1.01",
       "controller_epoch": 3,
       "generation": 12,
-      "expires_at": {"t": 1490000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1}
+      "expires_at": {"t": "1490000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1}
     }
   ],
   "cancel": {"state": "NONE"},
@@ -38,7 +38,7 @@
     "availability": "AVAILABLE",
     "body_ref": {"body_id": "g1-inspire", "profile_revision": "3"},
     "source": {"id": "s0.instance", "boot_id": "controller.01"},
-    "captured_at": {"t": 1110000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+    "captured_at": {"t": "1110000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
     "controller_epoch": 3,
     "protection_epoch": 3,
     "boot_fenced": false,

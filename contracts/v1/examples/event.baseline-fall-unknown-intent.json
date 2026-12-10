@@ -4,7 +4,7 @@
   "producer": {"id": "monitor.local", "boot_id": "monitor.01", "sequence": 30},
   "kind": "body/fall",
   "domain": "BODY",
-  "observed_at": {"t": 1800000000, "clock_domain": "sim.trial-01"},
+  "observed_at": {"t": "1800000000", "clock_domain": "sim.trial-01"},
   "scope": {"body_id": "g1-inspire", "resource_ids": ["L"], "task_id": "task.walk", "execution_ids": ["exec.walk"]},
   "priority": "SAFETY",
   "evidence_refs": ["obs.baseline-fall-unknown-intent"],

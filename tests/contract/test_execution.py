@@ -279,7 +279,7 @@ def test_execution():
     )
 
     def stamp(t):
-        return {"t": t, "clock_domain": "sim.trial-01", "uncertainty_ms": 1}
+        return {"t": str(t), "clock_domain": "sim.trial-01", "uncertainty_ms": 1}
 
     # Authenticated scoped recovery: identical body snapshots before/after, only the independent receipt differs.
     signer = Ed25519PrivateKey.generate()
@@ -339,7 +339,7 @@ def test_execution():
                 and set(r["cleared_resource_ids"]) <= outstanding
                 and r["controller_epoch"] == view["controller_epoch"]
                 and r["protection_epoch"] == view["protection_epoch"]
-                and summary["captured_at"]["t"] <= r["cleared_at"]["t"] <= view["captured_at"]["t"]
+                and int(summary["captured_at"]["t"]) <= int(r["cleared_at"]["t"]) <= int(view["captured_at"]["t"])
             ):
                 return True
         return False
@@ -476,7 +476,7 @@ def test_execution():
         ("mode-request", mode, mode["apply_within_ms"]),
     ]:
         assert doc["issued_at"]["clock_domain"] == doc["start_deadline"]["clock_domain"]
-        assert 0 < doc["start_deadline"]["t"] - doc["issued_at"]["t"] <= ms * 10**6
+        assert 0 < int(doc["start_deadline"]["t"]) - int(doc["issued_at"]["t"]) <= ms * 10**6
         for field in ["issued_at", "start_deadline"]:
             valid(name + " missing " + field, name, edit(doc, [field], remove=True), False)
     lookup = {
@@ -656,8 +656,8 @@ def test_execution():
         d = request["start_deadline"]
         return (
             a["clock_domain"] == d["clock_domain"] == now["clock_domain"]
-            and 0 < d["t"] - a["t"] <= budget * 10**6
-            and now["t"] + now["uncertainty_ms"] * 10**6 < d["t"] - d["uncertainty_ms"] * 10**6
+            and 0 < int(d["t"]) - int(a["t"]) <= budget * 10**6
+            and int(now["t"]) + now["uncertainty_ms"] * 10**6 < int(d["t"]) - d["uncertainty_ms"] * 10**6
         )
 
     for name, request, budget in [
@@ -666,16 +666,16 @@ def test_execution():
     ]:
         check(
             name + " admitted before absolute deadline",
-            before_deadline(request, stamp(request["issued_at"]["t"] + 5 * 10**6), budget),
+            before_deadline(request, stamp(int(request["issued_at"]["t"]) + 5 * 10**6), budget),
         )
         check(
             name + " late first delivery",
-            before_deadline(request, stamp(request["start_deadline"]["t"] + 1), budget),
+            before_deadline(request, stamp(int(request["start_deadline"]["t"]) + 1), budget),
             False,
         )
         check(
             name + " clock uncertainty overlap",
-            before_deadline(request, stamp(request["start_deadline"]["t"] - 10**6), budget),
+            before_deadline(request, stamp(int(request["start_deadline"]["t"]) - 10**6), budget),
             False,
         )
 
@@ -687,9 +687,9 @@ def test_execution():
             == d["clock_domain"]
             == issue["clock_domain"]
             == covered_from["clock_domain"]
-            and read_at["t"] - read_at["uncertainty_ms"] * 10**6 >= d["t"] + d["uncertainty_ms"] * 10**6
-            and covered_from["t"] + covered_from["uncertainty_ms"] * 10**6
-            <= issue["t"] - issue["uncertainty_ms"] * 10**6
+            and int(read_at["t"]) - read_at["uncertainty_ms"] * 10**6 >= int(d["t"]) + d["uncertainty_ms"] * 10**6
+            and int(covered_from["t"]) + covered_from["uncertainty_ms"] * 10**6
+            <= int(issue["t"]) - issue["uncertainty_ms"] * 10**6
         )
 
     check("definitive post-deadline absence", closed_absence(stamp(1700000000), stamp(0)))

@@ -25,7 +25,8 @@
       "additionalProperties": false
     },
     "leases": {
-      "type": "array",
+      "type": "array", "x-uniqueBy": ["resource_id"],
+      "allOf": [{"x-uniqueBy": ["role"]}],
       "items": {
         "type": "object",
         "properties": {

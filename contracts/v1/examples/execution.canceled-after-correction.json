@@ -5,22 +5,22 @@
   "body_ref": {"body_id": "g1-inspire", "profile_revision": "3"},
   "state": "CANCELED",
   "revision": 5,
-  "admitted_at": {"t": 1020000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
-  "started_at": {"t": 1040000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
-  "updated_at": {"t": 1290000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "admitted_at": {"t": "1020000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "started_at": {"t": "1040000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "updated_at": {"t": "1290000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
   "leases": [],
   "cancel": {
     "state": "COMPLETED",
-    "requested_at": {"t": 1190000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
-    "accepted_at": {"t": 1200000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
-    "completed_at": {"t": 1290000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1}
+    "requested_at": {"t": "1190000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+    "accepted_at": {"t": "1200000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+    "completed_at": {"t": "1290000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1}
   },
-  "terminal_at": {"t": 1290000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "terminal_at": {"t": "1290000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
   "result": {
     "protocol_version": "1.0.0",
     "terminal_state": "CANCELED",
     "reason_code": "protect/preempted",
-    "completed_at": {"t": 1290000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+    "completed_at": {"t": "1290000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
     "effects_reported": [
       {
         "predicate": {"id": "generic/controlled@1", "args": ["cup.red"]},
@@ -32,7 +32,7 @@
       "observations": [
         {
           "observation_id": "obs.stop.01",
-          "captured_at": {"t": 1260000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+          "captured_at": {"t": "1260000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
           "source": {"id": "s0.instance", "boot_id": "controller.01"},
           "frame_id": "body.base",
           "units": "1",
@@ -48,7 +48,7 @@
         "execution_id": "exec.r1.01",
         "record_id": "s0.record.terminal.01",
         "source": {"id": "s0.instance", "boot_id": "controller.01"},
-        "captured_at": {"t": 1290000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+        "captured_at": {"t": "1290000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
         "activated": true,
         "resources": [
           {
@@ -107,7 +107,7 @@
     "availability": "AVAILABLE",
     "body_ref": {"body_id": "g1-inspire", "profile_revision": "3"},
     "source": {"id": "s0.instance", "boot_id": "controller.01"},
-    "captured_at": {"t": 1290000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+    "captured_at": {"t": "1290000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
     "controller_epoch": 3,
     "protection_epoch": 4,
     "boot_fenced": false,

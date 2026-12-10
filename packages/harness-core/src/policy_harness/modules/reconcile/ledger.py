@@ -31,9 +31,12 @@ class AbsenceProof:
             or value["invocation_id"] != inv["invocation_id"]
         ):
             return False
-        read = Stamp(**dict(value["checked_at"]))  # type: ignore[arg-type]
-        issued, deadline = Stamp(**inv["issued_at"]), Stamp(**inv["start_deadline"])
-        coverage = Stamp(**dict(value["ledger_covered_from"]))  # type: ignore[arg-type]
+        read = Stamp.from_wire(value["checked_at"])
+        issued, deadline = (
+            Stamp.from_wire(inv["issued_at"]),
+            Stamp.from_wire(inv["start_deadline"]),
+        )
+        coverage = Stamp.from_wire(value["ledger_covered_from"])
         lower = self.clock.bounds(issued, issued.clock_domain)
         upper = self.clock.bounds(coverage, issued.clock_domain)
         body: Document = dict(value["core_evidence"])
@@ -47,7 +50,9 @@ class AbsenceProof:
             or body["boot_fenced"]
             or body["body_ref"] != inv["body_ref"]
             or not is_fresh(
-                Stamp(**body["captured_at"]), self.age_ms * 1_000_000, self.clock
+                Stamp.from_wire(body["captured_at"]),
+                self.age_ms * 1_000_000,
+                self.clock,
             )
         ):
             return False

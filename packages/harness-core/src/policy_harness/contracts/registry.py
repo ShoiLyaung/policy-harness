@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -16,8 +17,27 @@ from referencing.jsonschema import DRAFT202012
 from .errors import ContractConfigError, LocalContractError
 from .patterns import check_patterns, validate_pattern
 
+
+def _unique_by(
+    validator: Any, keys: list[str], rows: object, schema: object
+) -> Iterator[Any]:
+    if not isinstance(rows, list):
+        return
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict) or not all(
+            isinstance(row.get(k), str) for k in keys
+        ):
+            continue  # Component schemas validate the ID fields.
+        identity = tuple(row[k] for k in keys)
+        if identity in seen:
+            yield ValidationError(f"duplicate {keys}: {identity}")
+            return
+        seen.add(identity)
+
+
 _BundleValidator = validators.extend(
-    Draft202012Validator, {"pattern": validate_pattern}
+    Draft202012Validator, {"pattern": validate_pattern, "x-uniqueBy": _unique_by}
 )
 
 

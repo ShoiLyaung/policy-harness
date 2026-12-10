@@ -17,7 +17,7 @@ def test_reconcile_absence_requires_fresh_proof(rig):
     a = rig.store.one("SELECT * FROM attempts")
     assert a["view"] == "UNKNOWN" and a["state"] == "RECONCILING"
     inv = json.loads(rig.store.one("SELECT payload FROM outbox")[0])
-    rig.clock.advance(inv["start_deadline"]["t"] + 1)
+    rig.clock.advance(int(inv["start_deadline"]["t"]) + 1)
     rig.driver.run_until_idle()
     assert rig.store.one("SELECT state FROM attempts")[0] == "RECONCILING"
     rig.reconcile.absence.excludes_prior = lambda invocation, body: True

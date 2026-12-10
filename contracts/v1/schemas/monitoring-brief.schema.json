@@ -26,7 +26,7 @@
     "sent_at": {"$ref": "common.schema.json#/$defs/Timestamp"},
     "valid_from": {"$ref": "common.schema.json#/$defs/Timestamp"},
     "valid_until": {"$ref": "common.schema.json#/$defs/Timestamp"},
-    "clauses": {"type": "array", "items": {"$ref": "#/$defs/MonitoringClause"}, "uniqueItems": true},
+    "clauses": {"type": "array", "x-uniqueBy": ["clause_id"], "items": {"$ref": "#/$defs/MonitoringClause"}, "uniqueItems": true},
     "content_digest": {"$ref": "common.schema.json#/$defs/Digest"}
   },
   "required": [
@@ -154,7 +154,7 @@
         "execution_id": {"$ref": "common.schema.json#/$defs/Id"},
         "phase_id": {"$ref": "common.schema.json#/$defs/Id"},
         "resources": {
-          "type": "array",
+          "type": "array", "x-uniqueBy": ["resource_id"],
           "items": {
             "type": "object",
             "properties": {

@@ -8,7 +8,13 @@
     "Timestamp": {
       "type": "object",
       "properties": {
-        "t": {"type": "integer", "minimum": 0},
+        "t": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "description": "Unsigned 64-bit nanoseconds. At 20 digits the first differing digit cannot exceed that of 18446744073709551615.",
+          "if": {"minLength": 20},
+          "then": {"not": {"pattern": "^([2-9]|19|18[5-9]|184[5-9]|1844[7-9]|18446[8-9]|184467[5-9]|1844674[5-9]|18446744[1-9]|184467440[8-9]|1844674407[4-9]|18446744073[8-9]|184467440737[1-9]|18446744073709[6-9]|184467440737095[6-9]|1844674407370955[2-9]|18446744073709551[7-9]|184467440737095516[2-9]|1844674407370955161[6-9])"}}
+        },
         "clock_domain": {"$ref": "#/$defs/Id"},
         "uncertainty_ms": {"type": "integer", "minimum": 0}
       },
@@ -97,7 +103,7 @@
       "additionalProperties": false
     },
     "Digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
-    "ReasonCode": {"type": "string", "pattern": "^[a-z][a-z0-9_.-]*/[a-z][a-z0-9_.-]*$"},
+    "ReasonCode": {"not": {"pattern": "^(harness|resolver)/"}, "type": "string", "pattern": "^[a-z][a-z0-9_.-]*/[a-z][a-z0-9_.-]*$"},
     "PredicateRef": {
       "type": "object",
       "properties": {
@@ -176,12 +182,12 @@
         "intent_status": {"enum": ["KNOWN", "PARTIAL", "UNKNOWN"]},
         "unknown_reason": {"$ref": "common.schema.json#/$defs/Id"},
         "phase_contexts": {
-          "type": "array",
+          "type": "array", "x-uniqueBy": ["brief_id"],
           "items": {"$ref": "common.schema.json#/$defs/PhaseContext"},
           "uniqueItems": true
         },
         "clause_failures": {
-          "type": "array",
+          "type": "array", "x-uniqueBy": ["brief_id", "clause_id"],
           "items": {
             "type": "object",
             "properties": {
@@ -326,17 +332,18 @@
       "required": ["entity_id", "scene_id", "grounding", "observed_at", "source", "attributes"],
       "additionalProperties": false
     },
-    "ResourceKind": {"enum": ["MANIPULATOR", "END_EFFECTOR", "TORSO", "SUPPORT", "SENSOR"]},
+    "NamespacedKind": {"type": "string", "pattern": "^(?:x-[a-z0-9][a-z0-9-]*|[a-z][a-z0-9-]*)/[a-z][a-z0-9_.-]*$"},
+    "ResourceKind": {
+      "anyOf": [
+        {"enum": ["MANIPULATOR", "END_EFFECTOR", "TORSO", "SUPPORT", "SENSOR"]},
+        {"$ref": "#/$defs/NamespacedKind"}
+      ]
+    },
     "Access": {"enum": ["OBSERVE", "DRIVE", "DEPEND", "TAKEOVER", "MAINTAINED"]},
     "InformationKind": {
-      "enum": [
-        "VISUAL_SEMANTIC",
-        "POSE",
-        "FORCE_TACTILE",
-        "PROPRIOCEPTION",
-        "TASK_CONTEXT",
-        "INERTIAL", "AUDIO", "POINT_CLOUD", "THERMAL", "DEPTH",
-        "REFERENCE_STANDARD"
+      "anyOf": [
+        {"enum": ["VISUAL_SEMANTIC", "POSE", "FORCE_TACTILE", "PROPRIOCEPTION", "TASK_CONTEXT", "INERTIAL", "AUDIO", "POINT_CLOUD", "THERMAL", "DEPTH", "REFERENCE_STANDARD"]},
+        {"$ref": "#/$defs/NamespacedKind"}
       ]
     },
     "ResourceBinding": {
@@ -450,10 +457,10 @@
             "boot_fenced": {"type": "boolean"},
             "measured_state_ref": {"$ref": "common.schema.json#/$defs/Id"},
             "recovery_clearances": {
-              "type": "array", "items": {"$ref": "#/$defs/RecoveryClearance"}, "uniqueItems": true
+              "type": "array", "x-uniqueBy": ["record_ref"], "items": {"$ref": "#/$defs/RecoveryClearance"}, "uniqueItems": true
             },
             "resources": {
-              "type": "array",
+              "type": "array", "x-uniqueBy": ["resource_id"],
               "items": {
                 "type": "object",
                 "properties": {
@@ -462,7 +469,7 @@
                   "mode_class": {"$ref": "common.schema.json#/$defs/Id"},
                   "stable": {"$ref": "common.schema.json#/$defs/Truth"},
                   "active_claims": {
-                    "type": "array",
+                    "type": "array", "x-uniqueBy": ["execution_id", "access"],
                     "items": {
                       "type": "object",
                       "properties": {

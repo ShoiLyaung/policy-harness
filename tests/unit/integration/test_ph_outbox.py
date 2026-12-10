@@ -90,7 +90,7 @@ def test_slow_preparation_respects_transport_window(rig, monkeypatch, stage, exp
     duration = (
         rig.briefs.lease
         if expires == "lease"
-        else inv["start_deadline"]["t"] - rig.clock.now().t
+        else int(inv["start_deadline"]["t"]) - rig.clock.now().t
     )
     if stage == "prepare":
         prepare = rig.ops.prepare
@@ -116,7 +116,7 @@ def test_slow_preparation_respects_transport_window(rig, monkeypatch, stage, exp
     def observe(req):
         if req.op == "createExecution":
             actual.append(
-                (rig.clock.now().t, rig.monitor.messages[-1]["valid_until"]["t"])
+                (rig.clock.now().t, int(rig.monitor.messages[-1]["valid_until"]["t"]))
             )
         return exchange(req)
 

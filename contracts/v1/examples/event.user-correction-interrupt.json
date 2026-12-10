@@ -4,7 +4,7 @@
   "producer": {"id": "monitor.local", "boot_id": "monitor.01", "sequence": 17},
   "kind": "user/correction",
   "domain": "USER",
-  "observed_at": {"t": 1160000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+  "observed_at": {"t": "1160000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
   "scope": {
     "body_id": "g1-inspire",
     "resource_ids": ["RA", "RH"],

@@ -25,7 +25,7 @@ Verifier 使用新鲜观测检查效果，Harness Core 据此提交进度。
 | `body-modes` | S0 可选 | 有界模式请求、状态和回执 |
 | `monitor-events` | S2 单向推简报；Monitor 主动发布 | 观测数据、带 interrupt 的 Event；S0 独立发布保护应用回执 |
 
-`core-execution` 已绑定（v1.0-alpha），其余 profile 按需绑定。对象的 2020-12 Schema 与示例独立于 HTTP 绑定。
+`core-execution` 已绑定（1.0.0-alpha.2），其余 profile 按需绑定。对象的 2020-12 Schema 与示例独立于 HTTP 绑定。
 [公共对象定义](../contracts/v1/schemas/common.schema.json) · [执行中的消息样例](../contracts/v1/examples/execution.running.json) · [核心 HTTP 绑定](../contracts/v1/openapi.yaml)
 
 ## 2. 公共形状
@@ -36,7 +36,7 @@ Verifier 使用新鲜观测检查效果，Harness Core 据此提交进度。
 | 类型 | 字段与用法 |
 |---|---|
 | `Id`、引用 | 非空无空白的不透明字符串，按服务、场景或部署范围解释。引用读取仍检查授权。 |
-| `Timestamp` | `t` 为非负整数纳秒。`clock_domain` 定义原点，`uncertainty_ms?` 声明误差。比较异域时间需要经过已知误差的映射。 |
+| `Timestamp` | `t` 为无前导零的十进制纳秒字符串。`clock_domain` 定义原点，`uncertainty_ms?` 声明误差。比较异域时间需要经过已知误差的映射。 |
 | 毫秒时限 | 正整数。启动等待、运行时限、停止和模式持续时间各自计时。 |
 | 空间量、`FrameRef` | 长度、角度、坐标、姿态和区间携带参考系与单位。坐标解释与实际校准修订一致。 |
 | 实测 `Observation`（派生分支见[消息分流](#53-消息分流检测与处置)） | `observation_id`、`captured_at`、`source`、`frame_id`、`units`、`calibration_rev`、`payload_ref`。 |
@@ -55,46 +55,34 @@ Verifier 使用新鲜观测检查效果，Harness Core 据此提交进度。
 已声明为计数的数值数组可以直接使用。空间字段及空间数组的每个元素须由卡片声明带 `frame_id` 和 `units` 的类型。坐标框记录左上角 x、y 和正的宽高。
 `ReasonCode` 使用小写 `namespace/name`。`ProtocolVersion` 接收 `1.<minor>.<patch>` 形状，兼容性仍由 profile 协商决定。
 
+**PH06、PH12 时间。** 所有 Timestamp（含摘要输入）的 `t` 须匹配 `^(0|[1-9][0-9]{0,19})$`，整数值上限为 18446744073709551615。比较须取整数值。同域省略误差视为 0，将毫秒误差换成纳秒；仅当 a 的上界严格小于 b 的下界时，a 才确定早于 b。跨域须有部署登记的带误差界映射，否则比较结果为 UNKNOWN 并阻塞依赖它的派发。采集下界晚于当前上界时，观测不新鲜。
+
+**PH16、PH18 编解码。** 线上 JSON 须为 UTF-8 I-JSON。对象内成员名唯一，数字有限，整数绝对值不超过 2^53−1。十进制 token 的数值必须等于最近 binary64 值的最短往返十进制表示。提供者拒绝畸形输入并返回 400 `request/malformed`，客户端将畸形响应视为不确定的传输失败。摘要对解析后的值使用 RFC 8785。
+
+**PH17 模式。** Schema 的 `pattern` 采用 ECMA-262 无标志语义；字符与数字使用显式区间，禁用 `\d`、`\w`、`\b`。空白类 `\s` 含 U+FEFF。其他引擎须等价实现。Id 含末尾 LF、U+00A0、U+3000 或 U+FEFF 时均无效。
+
+**PH21 联结。** 按标识联结的数组内，每个联结键只能出现一次。Schema 的 `x-uniqueBy` 注明组成键的字段，接收方须同时检查该约束。特别是 CoreEvidence 的资源按 `resource_id`、清除记录按 `record_ref` 唯一；同键异值或同值重复均使整份报文畸形，不能证明 ABSENT、解除隔离或授权派发。
+
 ## 3. 发现对象
 
 ### BodyProfile
 
+核心档案描述本体、资源与执行权限。物理效果是 `physical-body@1` 的一种效果实例。
+
 | 字段 | 语义 |
 |---|---|
 | `body_id`、`profile_revision` | 固定资源、传感器或控制 profile 的版本 |
-| `resources[]` | `resource_id`、`kind`、`axes[]`、`axis_roles?`、`coupling_domain?`、`parent_resource_id?`。可选轴角色表将语义角色映射到本资源的实轴，父引用指向同一身体修订的安装资源。 |
+| `resources[]` | `resource_id`、`kind`、`axes[]`、`coupling_domain?`、`parent_resource_id?`。父引用指向同一身体修订的安装资源。 |
 | `compatible_combinations[]` | `combination_id`、`bindings[]`、`conditions[]`，表述同时受理的条件 |
-| `sensors[]` | 必填 `sensor_id`、`resource_id`、`information[]`、`available`。可选 `frame_id`、`calibration_rev` 及下列测量元数据。 |
+| `sensors[]` | 必填 `sensor_id`、`resource_id`、`information[]`、`available`。 |
 | `s0_profiles[]` | `profile_id`、`mode_class`、`scope_kinds[]`、`params_schema`、`allowed_verbs[]`。空动词表表示只供本地控制路径使用。 |
 | `limits` | `max_mode_duration_ms`、`max_apply_within_ms`、`constraints`。实时上限与可行性由 S0 执行。 |
 
-| 可选传感字段 | 解释与校验 |
-|---|---|
-| `measurement_method` | `DEDICATED_SENSOR` 为直接传感，`ACTUATOR_CURRENT_PROXY` 为独立电流代理，其他值为 `MODEL_ESTIMATE`、`UNSPECIFIED`。`quantity` 指被观测的量，原始编码的单位由通道单独声明。 |
-| `sensing_location`、`contact_localization` | 流级字段适用于该流的全部通道。测量位置可为 `CONTACT_SURFACE`、`ACTUATOR_AXIAL`、`JOINT_TORQUE`、`UNSPECIFIED`。布尔值为假时，评估器不能由该流给出接触坐标。需要定位时另行绑定具有空间证据的观测。 |
-| `channels[]` | 有序通道含 `channel_id`、`quantity`、原始 `units` 和闭区间 `range{min,max}`，可带 `raw_type`（`INTEGER` 或 `NUMBER`）、`measured_resource_id`、`axis_id`。通道 ID 在流内唯一，最小值不得大于最大值，整数编码要求整数端点。`count` 表示无量纲计数。 |
-| `channels[].resolution?` | 标量分辨率只包含正 `value` 和 `units`。力幅值和电流分辨率均不带参考系。若资料值尚未实测，可留在带来源的限制说明中。 |
-| `channels[].calibration_model?` | `LINEAR` 按 `y = a·x + b` 将本通道原始值换成 `output_units`。`a` 是非零斜率，`b` 是截距，`revision` 和 `source` 标识版本与出处。`fit` 可记录仪器、实测 `r2` 和严格下界 `r2_min`。模型参数均为标量。 |
-| 模型来源与空缺 | 有系数时状态为 `THIRD_PARTY_MEASURED`、`VENDOR_DECLARED` 或 `SITE_MEASURED`；可用 `validation_record_ref` 指向模型的工况批准记录。`UNCALIBRATED` 仅含状态。严格下界须满足 `0 ≤ r2_min < 1`，同时给出的 `r2` 须大于它。 |
-| `rate` | 传感器更新率本身按 `DECLARED`、`MEASURED` 或 `UNSPECIFIED` 记录；前两者须给出正 `hz`，后者省略 `hz`。 |
-| `rate.reference_observations[]?` | 接口观测记录 `kind`、`value`、`units`、`context`、`source` 和测量来源 `THIRD_PARTY_MEASURED` 或 `SITE_MEASURED`，近似值可带 `approximate`。`LOOP_RATE` 使用 Hz，`COMMAND_TO_FIRST_READING` 使用 ms。这些记录独立于设备本身的 `rate.status`。 |
-| `calibration` | `required`、`preconditions[]` 和 `procedure_ref?` 描述设备校准流程。空载校零与逐通道的单位转换分别留证；执行校零不能生成未测的斜率。 |
-| `caveats[]`、`spec_source` | 限制说明含 `code`、`detail` 和可选来源 URI `source`。资料来源记 `document`、`version`、`section`、`retrieved_at`、`accessed`、`access_note?`，可与外部标定模型的来源分别核查。 |
-| `validation_status` | `DATASHEET_DECLARED` 表示资料声明，`NEEDS_VALIDATION` 表示待验证，`VALIDATED` 表示已在规定工况验证。当前可用性、样本有效性和代理用途的验证记录分别核对。 |
+可选的 `embodiment_profiles[]` 列出不重复的 `<名称>@<主版本>`，声明时至少一项，省略等价于 `["physical-body@1"]`。注册器须拒绝未知 profile，只启用已声明的规则组。
 
-旧档案可沿用四个必填传感器字段。缺失的测法、位置、定位能力或标定视为未知。Resolver 将资源与这些条件逐项匹配，使用物理单位的阈值还须核实相应通道和模型的适用范围。
-每帧保留原始值和实际 `calibration_rev`。该修订可追到有序通道的模型版本、未标定标志及适用的校零记录。运行中更换标定后，新观测引用新修订，历史观测仍按采集时的映射解释。
+`ResourceKind` 和 `InformationKind` 接受既有大写值或符合 `^(?:x-[a-z0-9][a-z0-9-]*|[a-z][a-z0-9-]*)/[a-z][a-z0-9_.-]*$` 的标识。大写值属于 `physical-body@1`；其余公共命名空间由已声明的 profile 登记，`x-<组织>/` 为私有扩展。注册器拒绝未声明的词表，Resolver 对种类逐字比较。坐标与换算由本体声明，空间量仍须带参考系与单位。
 
-通道有效被测资源取 `measured_resource_id`，省略时取传感器的 `resource_id`。两者均须在同一本体修订中可解析。声明的 `axis_id` 必须属于有效被测资源的 `axes[]`。`ACTUATOR_AXIAL` 和 `JOINT_TORQUE` 通道必须有轴。独立 `SENSOR` 可保留空轴表：测量其他部件的轴时显式指向该被测资源，独立感测单元或无驱动轴的测量分量可用 `channel_id` 标识并省略 `axis_id`。
-
-注册器通过受信本体适配器的 `axis_roles` 核对传感器接线。证据 profile 可规定有序通道、通道到轴角色的映射、原始类型和精确量程。对要求全轴覆盖的 profile，角色表须将每个通道映射到有效被测资源上互异的实轴，且覆盖该资源全部预期轴。错轴、重轴、缺轴或量程不符时，注册器拒绝该能力与本体的绑定。Resolver 对本次绑定和修订再次检查；不得靠 ID 拼写猜测轴，也不得用预设常数归一化不相容的样本。
-
-资源种类为 `MANIPULATOR`、`END_EFFECTOR`、`TORSO`、`SUPPORT`、`SENSOR`。
-可驱动资源映射到轴。纯传感器写轴为空。
-注册时检查资源 ID 唯一、父引用存在、安装关系无环，再解析轴别名与耦合域。`generic/mounted_on@1(child_role, parent_role)` 以**单个调用**的角色绑定查表。固定在不同承载资源的部件即使属于同一耦合域，也不能互换使用。
-Resolver 逐调用验证关系后，再用实际 `(body_id, resource_id, access)`、映射轴和实测通行条件匹配并发组合。相容的附加共享观察可以加入；同一组物理资源在两个调用间交换绑定也须重新检查各自的关系。资源 ID 的字母前缀不参与判定。
-每个调用的绑定须覆盖该卡全部必需角色，额外绑定仅可来自它已声明的可选角色。身体组合匹配允许省略无争用的共享观察作比较，但不能扩大单次能力卡的作用域。
-[S0 与 Monitor](../../docs/design/s0-and-monitor.md)
+无标定换算的读数使用本体声明的保留修订 `identity@1`，这类读数不能支撑绝对物理阈值。虚拟本体可由连接持有者担任权威：重连推进 `controller_epoch`，暂停或停止推进 `protection_epoch`。监测子句按种类登记，可沿用同一执行与验证生命周期。
 
 ### Capability
 
@@ -128,7 +116,7 @@ Resolver 逐调用验证关系后，再用实际 `(body_id, resource_id, access)
 | `composition` | `ATOMIC`、`PROVIDER_COMPOSITE`、`EXPANDABLE` |
 | `resources[]` | `role`、`access`、`required`、`kind` |
 | `information[]` | `kind`、`source_role`、`required`、`max_age_ms?` |
-| `contact` | `regime`、`payload` |
+| `contact?` | 缺省等价于 `regime: NONE`、`payload: NONE`；建立、维持或解除接触的物理能力须显式填写。 |
 | `grounding` | `target_params[]`、`accepted_kinds[]` |
 | `preconditions[]` | `PredicateRef`，派发前须能够求值 |
 | `effects[]` | `predicate`、`evidence_spec`，指定效果所需证据规则 |
@@ -136,6 +124,7 @@ Resolver 逐调用验证关系后，再用实际 `(body_id, resource_id, access)
 | `expansion_hints?[]` | 仅用于 `EXPANDABLE`，每项含 `node_id`、`goal` 和 `depends_on[]` |
 
 监测流另可声明 INERTIAL、AUDIO、POINT_CLOUD、THERMAL、DEPTH。原有能力信息种类为 `VISUAL_SEMANTIC`、`POSE`、`FORCE_TACTILE`、`PROPRIOCEPTION`、`TASK_CONTEXT`、`REFERENCE_STANDARD`。
+`generic/mounted_on@1` 与 `generic/contact_evidence_available@2` 属于 `physical-body@1`，`generic/resource_retention_valid@1` 与 `generic/retention_valid@1` 属于核心。
 `PredicateRef.args` 的 `$.` 路径引用已校验的调用参数。其余字符串按已注册签名解释。`generic/mounted_on@1(hand, arm)` 的实参是角色名。`generic/resource_retention_valid@1(resource_id)` 检查资源；`generic/retention_valid@1(entity_id)` 检查对象。
 需要此类接触证据的能力将 `generic/contact_evidence_available@2(source_role, primary, fallbacks)` 列为必需前置条件。三项按序放入现有 `PredicateRef.args`，随卡的摘要冻结。注册器检查角色、签名和字段。同一提供者发布的同一版本化首选 profile ID 必须始终对应相同的选择器。
 
@@ -267,7 +256,7 @@ Verifier 单独判断效果与当前用户意图。
 `Event` 与 `ProtectionReceipt` 各自为独立报文。后者由 S0 签发，含 `producer{id, boot_id, sequence}`、`protection_id`、`event_ref`、`level`、`scope`、`applied_at` 和 `protection_epoch`。已施加的保护（包括 `STOP_LATCHED`）逐项列出非空 `scope.resource_ids`；全身保护展开为实际身体资源。
 事件和回执通过 `event_ref` 关联，各自按发布者 `(id, boot_id, sequence)` 去重。持久处理连续序列才推进游标；迟到、重复或序号缺口不能越过尚未处理的记录。保护快路径可先独立执行。
 缺口超出保留期时，保留旧连续游标及缺失区间，封锁可能受影响任务／资源的派发（含待发 outbox）。若范围不明，覆盖该流关联的全部活动任务。另建 `resync_checkpoint`，记录发布者实例、旧游标、缺失区间、新流基线（首个仍可补放的序号减一）、作用域、目标修订，以及身体、执行和用户意图的证据引用。
-恢复意图须从权威用户输入记录找回遗漏的纠正，或向用户重新确认当前目标。身体与调用快照只用于核实控制和物理状态。取得意图证据后记录发布者的序号高水位，连续处理新基线之后直至该高水位的全部记录，按最新目标修订作废旧派发。在同一持久提交中确认意图、完成身体对账并启用新检查点后，才解封相应范围。新段从其基线连续消费，旧缺口保留为缺失。
+恢复意图须从权威用户输入记录找回遗漏的纠正，或向用户重新确认当前目标。身体与调用快照只用于核实控制和本体状态。取得意图证据后记录发布者的序号高水位，连续处理新基线之后直至该高水位的全部记录，按最新目标修订作废旧派发。在同一持久提交中确认意图、完成身体对账并启用新检查点后，才解封相应范围。新段从其基线连续消费，旧缺口保留为缺失。
 S0 为每个未解除原因持久记录 protection_id、触发事件、作用范围和锁存级别。每个锁存需匹配该记录的 Monitor 解除信号及当时的 S0 本地检查。其他重叠原因继续生效。重启恢复不完整时先封锁运动。
 S2 在阶段开始向 Monitor 单向推送租约简报并周期刷新。
 [S0 与 Monitor 保护路径](../../docs/design/s0-and-monitor.md)
@@ -282,7 +271,7 @@ S2 把当前阶段的最少意图推给 Monitor。该通道不可靠、无拥塞
 | [结束或撤销](../contracts/v1/schemas/brief-control.schema.json) | `END` / `REVOKE` 各发送一次并停刷。绑定原简报、作用域、摘要及更新的命令序号。丢失时由租约和本地控制状态兜底。 |
 | [种类登记](../contracts/v1/schemas/clause-kind.schema.json)与[参数定义](../contracts/v1/schemas/monitoring-clause-kinds.schema.json) | 两端加载同一登记表修订；每个 kind_id 以必填 evaluator_ref 绑定不可变的评估器 revision 与 digest。部署时核验离线评估器制品摘要及闭包，同时固定参数 schema、比较算子、批准与最大级别。六类覆盖身份、运动、平衡、接触力、人员工作区及持续时间。显式登记的 `x-<provider>/<name>@<major>` 可扩展，运行时不协商。 |
 | [观测流与样本头](../contracts/v1/schemas/observation-stream.schema.json) | 本体流按 `sensor_ref` 读取固定版本的测量方法、通道、标定、验证状态及速率；非本体流标明来源和上游。未实测的 latency 记 UNSPECIFIED；实测须给两端点、时钟域、统计量、工况和来源。附加元数据须与引用的固定传感器修订一致。样本带采集时钟、质量、序号、有效／饱和位及观测或控制记录引用。 |
-| [语义发现](../contracts/v1/schemas/semantic-finding.schema.json) | 检测器及修订、物理范围、实体、采集窗口、有效期、证据、置信度量表和阶段依据。交给规则层审核。描述世界的发现可另以派生观测发布。 |
+| [语义发现](../contracts/v1/schemas/semantic-finding.schema.json) | 检测器及修订、本体范围、实体、采集窗口、有效期、证据、置信度量表和阶段依据。交给规则层审核。描述世界的发现可另以派生观测发布。 |
 
 运动包络登记示例使用声明式仿真评估器；示例制品为 RFC 8785 规范化后的 JSON 对象 `{"inputs":["base_domain","clause_domain"],"operator":"INTERSECTION","output":"effective_domain"}`，evaluator_ref.digest 固定其 UTF-8 字节。实际部署须固定所加载的完整评估器制品。
 
@@ -348,7 +337,7 @@ Monitor → S2 只有观测数据和必带 interrupt 的 Event。连续传感流
   "observation_id": "obs.asr.01",
   "producer": {"id": "monitor.local", "boot_id": "monitor.01", "sequence": 16},
   "source": {"id": "audio.local", "boot_id": "audio.01"},
-  "captured_at": {"t": 1160000000, "clock_domain": "sim.trial-01"},
+  "captured_at": {"t": "1160000000", "clock_domain": "sim.trial-01"},
   "domain": "USER", "kind": "user/utterance", "encoding": "speech-transcript@1",
   "upstream_refs": ["audio.correction"], "evidence_refs": ["audio.correction"],
   "payload_ref": "transcript.correction", "confidence": 0.91,
@@ -431,7 +420,7 @@ Mode      : REQUESTED → ACCEPTED → APPLIED → EXPIRED | SUPERSEDED
 
 | `status` | 账本含义 | 恢复动作 |
 |---|---|---|
-| `PENDING` | 键和内部稳定执行 ID 已登记，尚待最终受理 | 继续查同一调用；不发起第二次物理尝试。 |
+| `PENDING` | 键和内部稳定执行 ID 已登记，尚待最终受理 | 继续查同一调用；不发起第二次执行尝试。 |
 | `REJECTED` | 已持久拒绝并返回 `reason_code`，从未向 S0 激活 | 保留拒绝记录，根据当前意图和现场决定后续。 |
 | `ADMITTED` | 返回原 `execution_id` | 按句柄查询原执行、所有权和证据。 |
 | `ABSENT` | 该次线性一致读取未发现调用 | 截止前仅为暂时未知。须在原绝对截止确定过去后**重新查询**。 |
@@ -447,7 +436,7 @@ Mode      : REQUESTED → ACCEPTED → APPLIED → EXPIRED | SUPERSEDED
 
 - 创建请求以认证调用方、操作、幂等键为范围，绑定原 invocation 与规范化负载摘要。
 - 相同键和摘要返回原有受理记录或状态。摘要变化返回冲突。
-- 相同调用 ID 配新键也需拒绝重复物理尝试。endpoint 查询保持只读。
+- 相同调用 ID 配新键也需拒绝重复执行尝试。endpoint 查询保持只读。
 - HTTP 取消必须携带 `Idempotency-Key`，规范化后按 `execution.schema.json#/$defs/CancelRequest` 记录。创建、模式或取消若在头和报文同时携带键，两者必须一致。
 - 幂等映射至少保留至原绝对截止及约定的对账期届满；未得到完整核算的活动或隔离记录持续保留。记录过期不产生新的启动窗口。
 - 认证信息来自传输通道或部署凭据，报文中的标识只供绑定和审计。
@@ -503,18 +492,32 @@ S0 在接管事务中先关闭旧令牌的新依赖登记。未安全退出的�
 | `body-modes` | `GET /v1/body/state` | 查询可授权公开的实测状态和控制所有权 |
 | `monitor-events` | 阶段简报单向刷新；派生观测与中断共用游标重放 | SSE、WebSocket 或 DDS 桥待决。保护走独立本地通道。 |
 
-- 公共对象使用 2020-12，Schema 文件的相对 `$id` 在同一契约根下解析。本次 HTTP 绑定版本为 `1.0.0-alpha`，报文沿用 `protocol_version: 1.0.0`。
+- 公共对象使用 2020-12，Schema 文件的相对 `$id` 在同一契约根下解析。本次 HTTP 绑定版本为 `1.0.0-alpha.2`，报文沿用 `protocol_version: 1.0.0`。
 - 协议、策略及能力版本分别管理。调用固定能力版本、内容摘要、本体版本与本次启用的 profiles。
-- 首次发布后冻结已发布形状，新增字段通过新 minor 协商启用，旧端只接收其协商形状。要求新版 BodyProfile 字段的能力对旧形状的对端保持不可派发；删除必需元数据、猜测默认值或改走候补均不能绕过版本检查。
+- 1.0.0 定稿前允许不兼容的形状修订。定稿后冻结已发布形状，新增字段通过新 minor 协商启用，旧端只接收其协商形状。要求新版 BodyProfile 字段的能力对旧形状的对端保持不可派发；删除必需元数据、猜测默认值或改走候补均不能绕过版本检查。
 - 新能力通过发现发布，新本体通过 profile 映射资源与传感，新提供者通过相同 profiles 接入。
 - 不兼容形状或行为更改需要新 major 或独立协商的 profile。未知必需谓词、资源语义和安全枚举导致候选不可派发。
 - `x-*` 只承载可选元数据。运行依赖使用通用字段及已声明的 profile。
 - 两边以同版 Schema 和样例校验互操作。运行时还需验证时序、来源、权限与真实控制处置。
 
+### PH01 状态与重投
+
+创建首次写入持久记录（包括 PENDING、REJECTED、ADMITTED）返回 201，同键同摘要重放返回 200 与原记录。发现、读取执行、取消（含 TOO_LATE 与合并重投）和回查均返回 200。查无调用返回 ABSENT；权威账本不可用须返回 503。非 2XX 须返回 `application/problem+json`，`status` 等于 HTTP 状态，若给出 `type`，须与 `reason_code` 稳定地一一对应。
+
+附录 B 列出各情形的 HTTP 状态。429、500、503、504 可重投；表外 5XX 亦可重投。其他 4XX（含表外 4XX）禁止重投。重投必须沿用原字节、原键和原截止；提供者先查幂等，再查截止和其他现场条件。任何非 2XX（含持有句柄后收到的 404）都只表示不确定传输，不能形成账本结论。创建或取消保持 UNKNOWN，经调用回查或执行读取对账。
+
+### PH03 成功响应关联
+
+- 每项成功报文（含发现列表中的每张卡）须使用协商的 `protocol_version`。
+- 创建须回显请求的调用 ID，若携带键也须回显原键。ADMITTED 必须有执行 ID。创建头键可选，出现时须等于报文键。
+- 读取执行的执行 ID 须等于路径。内联结果的执行 ID、调用 ID（携带时）与本体须匹配外层，内联可用证据的本体引用须与执行相同。
+- 取消头键必填且等于报文键，请求与响应的执行 ID 均须等于路径。
+- 回查须回显路径中的调用 ID。无执行映射时以原 `body_id` 与重复查询参数 `resource_ids` 限定范围，证据须匹配本体并覆盖所查的全部资源。
+- 任一关联失败均保持不确定，禁止据此写入账本结论。
+
 ### 遗留问题
 
-v1 尚未固定创建与重放、取消、缺少幂等键或键不匹配、未知执行、认证失败及账本不可用各自的具体 HTTP 状态码。成功响应使用 2XX，包含持久拒绝记录 `REJECTED` 和权威回查结果 `ABSENT`。传输失败使用 `application/problem+json`；账本不可用时无法判定调用缺失。
-回查尚无执行映射时，查询传入原 `body_id`，并为每项原资源重复传入 `resource_ids`。
+发现快照修订仍延后。S0 权威证据、监测重同步、部署登记与宿主意图接口仍待后续裁决。
 
 ## 11. 决策登记
 
@@ -543,3 +546,68 @@ D1–D12 均已裁决。[总登记](../../docs/design/README.md)
 - 独立提供者能实现与宿主无关的发现和执行路径。
 - 预测请求和模式请求分别检查作用域，模式通道只承载四个允许动词。
 - 失败恢复路径与实例绑定见 [走通示例](../../docs/design/walkthroughs.md)。
+
+## 附录 A · physical-body@1
+
+可选 `axis_roles` 将语义角色映射到本资源的实轴。传感器可声明 `frame_id`、`calibration_rev` 及下列测量元数据。
+
+| 可选传感字段 | 解释与校验 |
+|---|---|
+| `measurement_method` | `DEDICATED_SENSOR` 为直接传感，`ACTUATOR_CURRENT_PROXY` 为独立电流代理，其他值为 `MODEL_ESTIMATE`、`UNSPECIFIED`。`quantity` 指被观测的量，原始编码的单位由通道单独声明。 |
+| `sensing_location`、`contact_localization` | 流级字段适用于该流的全部通道。测量位置可为 `CONTACT_SURFACE`、`ACTUATOR_AXIAL`、`JOINT_TORQUE`、`UNSPECIFIED`。布尔值为假时，评估器不能由该流给出接触坐标。需要定位时另行绑定具有空间证据的观测。 |
+| `channels[]` | 有序通道含 `channel_id`、`quantity`、原始 `units` 和闭区间 `range{min,max}`，可带 `raw_type`（`INTEGER` 或 `NUMBER`）、`measured_resource_id`、`axis_id`。通道 ID 在流内唯一，最小值不得大于最大值，整数编码要求整数端点。`count` 表示无量纲计数。 |
+| `channels[].resolution?` | 标量分辨率只包含正 `value` 和 `units`。力幅值和电流分辨率均不带参考系。若资料值尚未实测，可留在带来源的限制说明中。 |
+| `channels[].calibration_model?` | `LINEAR` 按 `y = a·x + b` 将本通道原始值换成 `output_units`。`a` 是非零斜率，`b` 是截距，`revision` 和 `source` 标识版本与出处。`fit` 可记录仪器、实测 `r2` 和严格下界 `r2_min`。模型参数均为标量。 |
+| 模型来源与空缺 | 有系数时状态为 `THIRD_PARTY_MEASURED`、`VENDOR_DECLARED` 或 `SITE_MEASURED`；可用 `validation_record_ref` 指向模型的工况批准记录。`UNCALIBRATED` 仅含状态。严格下界须满足 `0 ≤ r2_min < 1`，同时给出的 `r2` 须大于它。 |
+| `rate` | 传感器更新率本身按 `DECLARED`、`MEASURED` 或 `UNSPECIFIED` 记录；前两者须给出正 `hz`，后者省略 `hz`。 |
+| `rate.reference_observations[]?` | 接口观测记录 `kind`、`value`、`units`、`context`、`source` 和测量来源 `THIRD_PARTY_MEASURED` 或 `SITE_MEASURED`，近似值可带 `approximate`。`LOOP_RATE` 使用 Hz，`COMMAND_TO_FIRST_READING` 使用 ms。这些记录独立于设备本身的 `rate.status`。 |
+| `calibration` | `required`、`preconditions[]` 和 `procedure_ref?` 描述设备校准流程。空载校零与逐通道的单位转换分别留证；执行校零不能生成未测的斜率。 |
+| `caveats[]`、`spec_source` | 限制说明含 `code`、`detail` 和可选来源 URI `source`。资料来源记 `document`、`version`、`section`、`retrieved_at`、`accessed`、`access_note?`，可与外部标定模型的来源分别核查。 |
+| `validation_status` | `DATASHEET_DECLARED` 表示资料声明，`NEEDS_VALIDATION` 表示待验证，`VALIDATED` 表示已在规定工况验证。当前可用性、样本有效性和代理用途的验证记录分别核对。 |
+
+旧档案可沿用四个必填传感器字段。缺失的测法、位置、定位能力或标定视为未知。Resolver 将资源与这些条件逐项匹配，使用物理单位的阈值还须核实相应通道和模型的适用范围。
+每帧保留原始值和实际 `calibration_rev`。该修订可追到有序通道的模型版本、未标定标志及适用的校零记录。运行中更换标定后，新观测引用新修订，历史观测仍按采集时的映射解释。
+
+通道有效被测资源取 `measured_resource_id`，省略时取传感器的 `resource_id`。两者均须在同一本体修订中可解析。声明的 `axis_id` 必须属于有效被测资源的 `axes[]`。`ACTUATOR_AXIAL` 和 `JOINT_TORQUE` 通道必须有轴。独立 `SENSOR` 可保留空轴表：测量其他部件的轴时显式指向该被测资源，独立感测单元或无驱动轴的测量分量可用 `channel_id` 标识并省略 `axis_id`。
+
+注册器通过受信本体适配器的 `axis_roles` 核对传感器接线。证据 profile 可规定有序通道、通道到轴角色的映射、原始类型和精确量程。对要求全轴覆盖的 profile，角色表须将每个通道映射到有效被测资源上互异的实轴，且覆盖该资源全部预期轴。错轴、重轴、缺轴或量程不符时，注册器拒绝该能力与本体的绑定。Resolver 对本次绑定和修订再次检查；不得靠 ID 拼写猜测轴，也不得用预设常数归一化不相容的样本。
+
+资源种类为 `MANIPULATOR`、`END_EFFECTOR`、`TORSO`、`SUPPORT`、`SENSOR`。
+可驱动资源映射到轴。纯传感器写轴为空。
+注册时检查资源 ID 唯一、父引用存在、安装关系无环，再解析轴别名与耦合域。`generic/mounted_on@1(child_role, parent_role)` 以**单个调用**的角色绑定查表。固定在不同承载资源的部件即使属于同一耦合域，也不能互换使用。
+Resolver 逐调用验证关系后，再用实际 `(body_id, resource_id, access)`、映射轴和实测通行条件匹配并发组合。相容的附加共享观察可以加入；同一组物理资源在两个调用间交换绑定也须重新检查各自的关系。资源 ID 的字母前缀不参与判定。
+每个调用的绑定须覆盖该卡全部必需角色，额外绑定仅可来自它已声明的可选角色。身体组合匹配允许省略无争用的共享观察作比较，但不能扩大单次能力卡的作用域。
+[S0 与 Monitor](../../docs/design/s0-and-monitor.md)
+
+## 附录 B · PH02 公共原因码
+
+下表与[机读登记](../contracts/v1/reason-codes.json)对应。提供者私有码使用 `x-<组织>/<名称>`；`harness/*`、`resolver/*` 仅供 S2 宿主报告，禁止在线上传输。接收方遇到未登记码时仍按记录状态或 HTTP 状态类别处置。新增公共码须随契约修订登记。
+
+| reason_code | HTTP | 含义 |
+|---|---|---|
+| `request/malformed` | 400 | 请求畸形 |
+| `request/unsupported_version` | 400 | 协议版本或 profile 不受支持 |
+| `idempotency/key_missing` | 400 | 取消缺幂等键 |
+| `idempotency/key_mismatch` | 400 | 头键与报文键不一致 |
+| `auth/unauthenticated` | 401 | 认证失败 |
+| `auth/forbidden` | 403 | 调用方无权访问 |
+| `execution/unknown` | 404 | 执行未知 |
+| `idempotency/conflict` | 409 | 同范围同键异摘要 |
+| `idempotency/invocation_reused` | 409 | 相同调用 ID 配新键 |
+| `service/throttled` | 429 | 限流 |
+| `service/internal` | 500 | 内部错误 |
+| `ledger/unavailable` | 503 | 权威账本不可用 |
+| `service/timeout` | 504 | 上游超时 |
+| `body/fall` | — | 跌倒 |
+| `coord/wait` | — | 等待协调 |
+| `exec/wrong_target_approach` | — | 接近错误目标 |
+| `monitor/clause_coverage_lost` | — | 子句覆盖丢失 |
+| `monitor/required_clause_unarmed` | — | 必需子句未就绪 |
+| `protect/preempted` | — | 保护抢占 |
+| `user/correction` | — | 用户纠正 |
+| `admission/deadline_passed` | — | 已过启动期限 |
+| `admission/capability_mismatch` | — | 能力不匹配 |
+| `admission/body_mismatch` | — | 本体不匹配 |
+| `admission/resource_unavailable` | — | 资源不可用 |
+| `admission/epoch_mismatch` | — | 代际不匹配 |
+| `admission/boot_fenced` | — | 启动围栏生效 |

@@ -50,7 +50,13 @@ class Plugin:
                 ),
             )
         builder.settings.options.provide(Authorization, rig.auth)
-        builder.bindings.provide(Catalog, Registry(rig.contracts))
+        builder.bindings.provide(
+            Catalog,
+            Registry(
+                rig.contracts,
+                embodiment_namespaces=getattr(rig, "embodiment_namespaces", {}),
+            ),
+        )
 
     def connected(self, rig, handles):
         rig.resolver = handles.require(ResolverHandle)

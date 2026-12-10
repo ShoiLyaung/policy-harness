@@ -120,3 +120,14 @@ def guarded_client(tmp_path):
         yield partial(CoreExecutionClient, freeze_mutation=store.freeze_mutation)
     finally:
         store.close()
+
+
+@pytest.fixture
+def avatar(tmp_path, contracts, clock, ids, rig_modules):
+    from .fakes.avatar import AvatarRig
+
+    rig = AvatarRig(tmp_path / "avatar.sqlite", contracts, clock, ids, rig_modules)
+    try:
+        yield rig
+    finally:
+        rig.store.close()

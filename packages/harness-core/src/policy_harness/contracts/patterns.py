@@ -14,7 +14,7 @@ _MEMBERS = {"d": "0-9", "w": "A-Za-z0-9_", "s": _SPACES}
 # Consume only supported grammar. Unrecognized escapes, flags and assertions fail closed.
 _TOKEN = re.compile(
     r"\[\^?(?:\\[dDsSwW$]|[a-zA-Z0-9_.+$-])+\]|\\[dDsSwW.$]"
-    r"|\(\?:|\((?!\?)|[)|^$]|[+*?]|\{[0-9]+\}|[a-zA-Z0-9_:@/#-]+"
+    r"|\(\?:|\((?!\?)|[)|^$]|[+*?]|\{[0-9]+(?:,[0-9]+)?\}|[a-zA-Z0-9_:@/#-]+"
 )
 _CLASS_ATOM = re.compile(r"[A-Za-z0-9]-[A-Za-z0-9]|\\[dDsSwW$]|[A-Za-z0-9_.+$-]")
 

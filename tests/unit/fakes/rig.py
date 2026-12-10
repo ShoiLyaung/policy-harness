@@ -65,6 +65,15 @@ class Rig:
         self.config = config or Settings()
         self.original_pick = original_pick
 
+        self.monitor = FakeMonitor()
+        self.inputs = FakeAuthoritativeInputs()
+        self.kind_template = json.loads(
+            (contracts / "examples/clause-kind.motion-envelope.json").read_bytes()
+        )
+        self.configure_trial(contracts)
+        self.connect()
+
+    def configure_trial(self, contracts):
         def sample(name):
             return json.loads((contracts / "examples" / (name + ".json")).read_bytes())
 
@@ -77,17 +86,15 @@ class Rig:
         )
         self.cards = {c["capability_id"]: c for c in cards}
         profile = sample("body-profile.g1-inspire")
-        self.s0 = FakeS0(profile, clock)
+        self.s0 = FakeS0(profile, self.clock)
         iv = sample("invocation.pick-red-cup")
         shelf = deepcopy(iv["targets"][0])
         shelf["entity_id"] = "shelf"
         self.world = FakeWorld(
-            self.s0, clock, [*iv["targets"], *iv["forbidden_targets"], shelf]
+            self.s0, self.clock, [*iv["targets"], *iv["forbidden_targets"], shelf]
         )
-        self.s1 = FakeS1(self.s0, self.world, self.cards, clock)
+        self.s1 = FakeS1(self.s0, self.world, self.cards, self.clock)
         self.world.changes = {}
-        self.monitor = FakeMonitor()
-        self.inputs = FakeAuthoritativeInputs()
         node = PlanNode(
             "pick", "tvla.acquire_object", {"target_id": "cup.red"}, "sim/held@1"
         )
@@ -97,8 +104,6 @@ class Rig:
             "forbidden_targets": ["cup.blue"],
             "predicate": "sim/held@1",
         }
-        self.kind_template = sample("clause-kind.motion-envelope")
-        self.connect()
 
     def connect(self):
         if self.modules is None:
