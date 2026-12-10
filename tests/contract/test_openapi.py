@@ -50,7 +50,7 @@ def check_refs(obj):
 
 def validator(path, method, request=False):
     op = PATHS[path][method]
-    body = op["requestBody"] if request else local(op["responses"]["2XX"])
+    body = op["requestBody"] if request else local(op["responses"]["200"])
     schema = body["content"]["application/json"]["schema"]
     return Draft202012Validator({"$id": BASE, **schema}, registry=REGISTRY)
 
@@ -62,7 +62,7 @@ def examples(prefix):
 
 
 def test_binding():
-    assert SPEC["openapi"].startswith("3.1.") and SPEC["info"]["version"] == "1.0.0-alpha"
+    assert SPEC["openapi"].startswith("3.1.") and SPEC["info"]["version"] == "1.0.0-alpha.2"
     assert "securitySchemes" not in SPEC["components"]
     check_refs(SPEC)
     operations = {(method, path) for path, item in PATHS.items() for method in item if method != "parameters"}
@@ -96,7 +96,7 @@ def test_lookup_query_parameters():
     assert {"body_id", "resource_ids"} <= query.keys()
     assert query["body_id"]["schema"] == id_schema
     resources = query["resource_ids"]
-    assert resources["schema"] == {"type": "array", "items": id_schema}
+    assert resources["schema"] == {"type": "array", "uniqueItems": True, "items": id_schema}
     assert resources["style"] == "form" and resources["explode"] is True
 
 

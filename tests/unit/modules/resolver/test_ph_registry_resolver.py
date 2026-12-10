@@ -75,7 +75,7 @@ def test_registry_resolver_evidence_gate(rig, monkeypatch, issue):
         ctx = context(*args)
         target = ctx.entities["cup.red"]
         if issue == "stale":
-            target["observed_at"]["t"] = 0
+            target["observed_at"]["t"] = "0"
         elif issue == "unknown_domain":
             target["observed_at"]["clock_domain"] = "unmapped"
         else:

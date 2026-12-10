@@ -58,7 +58,7 @@ def test_applicable_operation_examples(guarded_client, contracts, operations, po
     for path in sorted((contracts / "examples").glob("invocation.*.json")):
         record = json.loads(path.read_bytes())
         port.exchange.return_value = RawReply(
-            202,
+            201,
             "application/json",
             json.dumps(
                 {

@@ -30,7 +30,7 @@ def test_settled_absence_survives_second_restart(rig):
     deadline = json.loads(rig.store.one("SELECT payload FROM outbox")[0])[
         "start_deadline"
     ]
-    rig.clock.advance(deadline["t"] + 1)
+    rig.clock.advance(int(deadline["t"]) + 1)
     rig.world.retry_allowed = True
     rig.until(
         lambda: (

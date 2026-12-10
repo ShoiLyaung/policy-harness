@@ -29,7 +29,7 @@ python -m mypy packages/harness-core/src
 PH_REQUIRE_SCENARIOS=1 python -m pytest -rs
 ```
 
-用 `ContractRegistry.load()` 装载 v1，再向 `CoreExecutionClient` 注入 `Operations(registry)` 和实现 `S1Transport` 的端口。显式契约路径优先，其次是 `PH_CONTRACTS_DIR`，最后从包文件向上查找源码仓。
+用 `ContractRegistry.load()` 装载 `core-execution 1.0.0-alpha.2`（报文版本 1.0.0），再向 `CoreExecutionClient` 注入 `Operations(registry)` 和实现 `S1Transport` 的端口。显式契约路径优先，其次是 `PH_CONTRACTS_DIR`，最后从包文件向上查找源码仓。
 根 `.gitignore` 已预留 `/configs/local.json`（本地配置）和 `/outputs/`（运行产物）。
 
 ## 面向宿主的 Core API 与 S1 客户端
@@ -70,6 +70,14 @@ Core API 与 driver 共享 `Store.open(path)`。提交后用 `Driver.step()` 推
 ## 测试与质量
 
 根配置收集 `tests/unit/` 与 `tests/contract/`。实现测试覆盖出站校验、响应关联、传输失败分类、摘要与时间边界；Node.js 用于独立核验摘要。
+| 测试 | 覆盖范围 |
+|---|---|
+| [虚拟本体内核](../../tests/unit/kernel/test_ph_avatar.py) | 静态绑定、独立效果验证、重规划、取消竞态与回执丢失 |
+| [虚拟本体集成](../../tests/unit/integration/test_ph_avatar.py) | 五个模块、词表登记、解析、派发与回查 |
+| [传输处置](../../tests/unit/core/test_ph_client_status.py) | 六个操作的状态矩阵与不确定传输 |
+
+部署向 Resolver 的 `Registry` 提供 `embodiment_namespaces`（版本化 profile 到命名空间集合）。缺省仅登记 `physical-body@1`。时钟在报文边界按十进制字符串读写，内部按整数计算。
+
 可参考 [契约测试模块](../../tests/contract/CLAUDE.md) 中已有的跨对象联结逻辑（例如账本 join、截止比较）编写实现层测试。
 
 ## 常见问题 (FAQ)

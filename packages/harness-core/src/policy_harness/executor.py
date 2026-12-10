@@ -228,7 +228,7 @@ class Executor:
         if a is None:
             return False
         inv = json.loads(a["payload"])
-        deadline = Stamp(**inv["start_deadline"])
+        deadline = Stamp.from_wire(inv["start_deadline"])
         send_create = self.client.prepare_create(
             a["payload"], key=inv["idempotency_key"]
         )
@@ -339,7 +339,7 @@ class Executor:
             )
             and all(
                 is_fresh(
-                    Stamp(**e["observed_at"]),
+                    Stamp.from_wire(e["observed_at"]),
                     self.services.config.age_ms * 1_000_000,
                     self.clock,
                 )
@@ -351,7 +351,7 @@ class Executor:
             )
             and bool(
                 definitely_before(
-                    self.clock.now(), Stamp(**inv["start_deadline"]), self.clock
+                    self.clock.now(), Stamp.from_wire(inv["start_deadline"]), self.clock
                 )
             )
         )

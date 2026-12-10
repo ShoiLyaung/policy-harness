@@ -108,7 +108,7 @@ def live_read(tx: Tx, event: LiveRead) -> None:
         and live["availability"] == "AVAILABLE"
         and live["protection_epoch"] > inv["safety"]["expected_protection_epoch"]
         and is_fresh(
-            Stamp(**live["captured_at"]),
+            Stamp.from_wire(live["captured_at"]),
             event.age_ms * 1_000_000,
             event.clock,
         )

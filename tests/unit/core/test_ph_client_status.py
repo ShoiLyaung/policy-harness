@@ -63,7 +63,7 @@ def test_all_non_success_statuses(
             "core_evidence": execution["core_evidence"],
         },
     }
-    problem = {"reason_code": "ledger/rejected"}
+    problem = {"reason_code": "ledger/unavailable"}
     for op, call in calls.items():
         media = "application/json" if success_body else "application/problem+json"
         payload = json.dumps(bodies[op] if success_body else problem).encode()
@@ -71,7 +71,12 @@ def test_all_non_success_statuses(
             port.exchange.return_value = RawReply(200, media, payload)
             assert isinstance(call(), Valid), op
         for status in statuses:
-            port.exchange.return_value = RawReply(status, media, payload)
+            diagnostic = {**problem, "status": status}
+            port.exchange.return_value = RawReply(
+                status,
+                media,
+                payload if success_body else json.dumps(diagnostic).encode(),
+            )
             outcome = call()
             assert isinstance(outcome, UncertainTransport), (op, status)
             assert (outcome.op, outcome.status, outcome.reason) == (
@@ -79,8 +84,10 @@ def test_all_non_success_statuses(
                 status,
                 "non_2xx",
             )
-            assert outcome.problem == (None if success_body else problem)
-            assert outcome.advice == Advice(suppress, suppress)
+            assert outcome.problem == (None if success_body else diagnostic)
+            assert outcome.advice == Advice(
+                suppress or (status < 500 and status != 429), suppress
+            )
     assert port.exchange.call_count == 2400 + (6 if success_body else 0)
 
     # A caller can still reconcile after any advice, even for the same identity.
@@ -88,7 +95,7 @@ def test_all_non_success_statuses(
         "protocol_version": "1.0.0",
         "status": "REJECTED",
         "invocation_id": iv["invocation_id"],
-        "reason_code": "admission/rejected",
+        "reason_code": "admission/resource_unavailable",
     }
     port.exchange.return_value = RawReply(
         201, "application/json", json.dumps(rejected).encode()
@@ -105,7 +112,7 @@ def test_all_non_success_statuses(
         "core_evidence": {
             "availability": "UNAVAILABLE",
             "checked_at": stamp,
-            "reason_code": "body/offline",
+            "reason_code": "x-sim/offline",
         },
     }
     port.exchange.return_value = RawReply(

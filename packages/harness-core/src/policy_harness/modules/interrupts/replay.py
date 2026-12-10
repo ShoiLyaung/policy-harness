@@ -283,12 +283,18 @@ class Replay:
             task["body"], task["task"], task["rev"], intent.intent
         )
         snap = ctx.snapshot
+        try:
+            self.services.ports.contracts.validate(
+                "./schemas/common.schema.json#/$defs/CoreEvidence", snap
+            )
+        except LocalContractError:
+            return False
         if (
             snap.get("availability") != "AVAILABLE"
             or snap["boot_fenced"]
             or snap["body_ref"]["body_id"] != task["body"]
             or not is_fresh(
-                Stamp(**snap["captured_at"]),
+                Stamp.from_wire(snap["captured_at"]),
                 self.services.config.age_ms * 1_000_000,
                 self.services.clock,
             )

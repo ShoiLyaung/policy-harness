@@ -3,7 +3,7 @@
   "$id": "problem.schema.json",
   "title": "RFC 9457 transport problem",
   "type": "object",
-  "required": ["reason_code"],
+  "required": ["status", "reason_code"],
   "properties": {
     "type": {"type": "string", "format": "uri-reference"},
     "title": {"type": "string"},

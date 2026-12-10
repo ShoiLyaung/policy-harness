@@ -2,7 +2,7 @@
   "protocol_version": "1.0.0",
   "observation_id": "obs.asr.spoon",
   "producer": {"id": "monitor.local", "boot_id": "monitor.01", "sequence": 18},
-  "captured_at": {"t": 1220000000, "clock_domain": "sim.trial-01"},
+  "captured_at": {"t": "1220000000", "clock_domain": "sim.trial-01"},
   "source": {"id": "audio.local", "boot_id": "audio.01"},
   "domain": "USER",
   "kind": "user/utterance",

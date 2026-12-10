@@ -34,7 +34,8 @@ python3 tools/checks/run_all.py   # 先跑本套件，再跑总仓交叉检查
 | 文件 | 测试函数 | 覆盖内容 |
 |---|---|---|
 | [test_execution.py](test_execution.py) | `test_execution` | 全部 Schema 的 `$id`、2020-12 元模式与 `$ref` 可解析；28 个示例按前缀校验；能力卡 `schema_digest`、调用钉住与参数／结果二次校验；故障前后激活、S0 历史联结（`historical_join`）、转移与维持处置；Ed25519 签发的恢复清除回执（`clearance_covers`）；Verification 主题规则；ModeRequest／ModeStatus、ProtectionReceipt；截止与时钟误差、`ABSENT` 的结论条件；grant 代际、挂载关系、`urn:sha256:` 钉住的嵌入 Schema。 |
-| [test_openapi.py](test_openapi.py) | `test_binding`、`test_lookup_query_parameters`、`test_health`、`test_operation_examples`、`test_openapi_31` | OpenAPI 3.1、版本 `1.0.0-alpha`、无 `securitySchemes`、恰好六个操作；仅取消端点强制 `Idempotency-Key`；`default` 响应为 `application/problem+json`；回查端点的 `body_id`／`resource_ids` 查询参数；示例对请求与 2XX 响应的校验；`openapi_spec_validator` 规范校验。 |
+| [test_alpha2.py](test_alpha2.py) | 状态矩阵与原因码、时间与正则、I-JSON、按 ID 唯一 | 机读原因码登记及协议附录对应、原始输入共享向量、uint64 边界与两种顺序的重复行 |
+| [test_openapi.py](test_openapi.py) | `test_binding`、`test_lookup_query_parameters`、`test_health`、`test_operation_examples`、`test_openapi_31` | OpenAPI 3.1、版本 `1.0.0-alpha.2`、无 `securitySchemes`、恰好六个操作；仅取消端点强制 `Idempotency-Key`；`default` 响应为 `application/problem+json`；回查端点的 `body_id`／`resource_ids` 查询参数；示例对请求与 2XX 响应的校验；`openapi_spec_validator` 规范校验。 |
 | [test_monitoring.py](test_monitoring.py) | `test_monitoring` | 经 Node 实现的 RFC 8785 + SHA-256 校验能力卡与阶段简报摘要；简报跨对象检查（`cross`）；能力卡 `monitoring_requirements` 与简报子句的绑定；Event 的 `CANCEL_AFFECTED`、`protection_ref` 与 `phase_contexts`；话语观测序号 16/17/18 与协议文档中 `obs.asr.01` 代码块；文档必含术语与禁用词汇；基线事件的双空例外；启动围栏与回收水位次序。 |
 | [test_force_evidence.py](test_force_evidence.py) | `test_force_evidence` | `generic/contact_evidence_available@2` 选择器的发布与解析；通道到轴角色接线、原始量程与编码；未标定通道禁用绝对力；按单元、接触工况、有效期与修订限定的批准记录；候补代理路径；独立与远端被测资源的传感器；模拟读数与输入掩码。 |
 | [test_sensor_boundaries.py](test_sensor_boundaries.py) | `test_sensor_boundaries` | 示例本体的双手力与电流通道、已发布线性拟合与未标定通道、速率与第三方时序观测、`body-profile` Schema 的边界变异。 |
@@ -60,7 +61,7 @@ python3 tools/checks/run_all.py   # 先跑本套件，再跑总仓交叉检查
 
 ## 测试与质量
 
-- 当前共 6 个测试文件、10 个测试函数，全部基于真实契约文件，没有 mock。
+- 当前共 7 个测试文件、15 个测试函数，全部基于真实契约文件，没有 mock。
 - 测试会读取 [协议 v1](../../docs/protocol-v1.md) 与 [Harness Core 设计](../../docs/harness-design.md) 原文：删改其中被断言的术语（例如 `resync_checkpoint`、`GRACE_EXPIRED`、`先推后派`、`D8`）或 `obs.asr.01` 代码块会导致失败。
 - `docs/` 与 `contracts/v1/schemas/` 下的任何文件（含新建文件）都会被扫描禁用词汇，因此不要在这两个目录放 CLAUDE.md 等说明文件。
 

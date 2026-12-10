@@ -30,6 +30,7 @@ __all__ = [
 
 
 class _LedgerFields(TypedDict, total=False):
+    idempotency_key: str
     reason_code: str
     execution_id: str
 

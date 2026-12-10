@@ -19,10 +19,10 @@
   },
   "expected_protection_epoch": 3,
   "command_seq": 1,
-  "issued_at": {"t": 1010000000, "clock_domain": "sim.trial-01"},
-  "sent_at": {"t": 1010000000, "clock_domain": "sim.trial-01"},
-  "valid_from": {"t": 1010000000, "clock_domain": "sim.trial-01"},
-  "valid_until": {"t": 1610000000, "clock_domain": "sim.trial-01"},
+  "issued_at": {"t": "1010000000", "clock_domain": "sim.trial-01"},
+  "sent_at": {"t": "1010000000", "clock_domain": "sim.trial-01"},
+  "valid_from": {"t": "1010000000", "clock_domain": "sim.trial-01"},
+  "valid_until": {"t": "1610000000", "clock_domain": "sim.trial-01"},
   "clauses": [
     {
       "clause_id": "target_identity",
@@ -36,7 +36,7 @@
             "grounding": {
               "mask_ref": {"frame_id": "camera.optical", "units": "px", "payload_ref": "mask.drawer.left"}
             },
-            "observed_at": {"t": 1000000000, "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
+            "observed_at": {"t": "1000000000", "clock_domain": "sim.trial-01", "uncertainty_ms": 1},
             "source": {"id": "head.camera", "boot_id": "camera.01"},
             "attributes": {"class": "drawer"}
           }
@@ -109,7 +109,7 @@
       "arming_grace_policy_ref": "grace.progress_duration@1"
     }
   ],
-  "content_digest": "sha256:8824eaf6cc12c4fa1741f7e78af9179ba64702429f8c2e0c15f4b6a2968d15da",
+  "content_digest": "sha256:596204b32f662aef5d339f539f157f691ccba4088ea975c1fe3efc83f414ba83",
   "capability_ref": {
     "provider_id": "policy.local",
     "capability_id": "tvla.open_drawer",

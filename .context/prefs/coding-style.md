@@ -19,7 +19,7 @@
 ## 契约与数据
 
 - Schema 为 JSON Schema 2020-12，对象字段默认封闭；提供者元数据只放在 `x-` 前缀的 `extensions` 中。
-- 空间量带 `frame_id` 与单位；时间戳为纳秒整数加 `clock_domain`。
+- 空间量带 `frame_id` 与单位；时间戳为 uint64 纳秒十进制字符串加 `clock_domain`。
 - 摘要为 RFC 8785 规范化后的 SHA-256。
 - 不修改 `contracts/`；需要变更时回总仓登记。
 

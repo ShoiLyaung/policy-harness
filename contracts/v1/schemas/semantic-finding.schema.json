@@ -14,7 +14,7 @@
       "uniqueItems": true,
       "minItems": 1
     },
-    "entity_refs": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/EntityRef"}, "uniqueItems": true},
+    "entity_refs": {"type": "array", "x-uniqueBy": ["entity_id"], "items": {"$ref": "common.schema.json#/$defs/EntityRef"}, "uniqueItems": true},
     "evidence_refs": {
       "type": "array",
       "items": {"$ref": "common.schema.json#/$defs/Id"},
@@ -35,7 +35,7 @@
     "confidence": {"type": "number", "minimum": 0, "maximum": 1},
     "confidence_scale_ref": {"$ref": "common.schema.json#/$defs/Id"},
     "phase_contexts": {
-      "type": "array",
+      "type": "array", "x-uniqueBy": ["brief_id"],
       "items": {"$ref": "common.schema.json#/$defs/PhaseContext"},
       "uniqueItems": true
     }

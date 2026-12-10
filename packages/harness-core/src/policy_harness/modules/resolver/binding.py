@@ -71,6 +71,10 @@ class Resolver:
         def blocked(reason: str, status: str = "CONDITIONAL") -> GapReport:
             return GapReport(status, reason, node.capability, body["body_id"])
 
+        try:
+            self.registry.register_body(body)
+        except LocalContractError:
+            return blocked("resolver/body_profile")
         card = self.registry.find(node.capability)
         if card is None:
             return blocked("resolver/capability_unavailable", "CAPABILITY_UNAVAILABLE")
@@ -87,6 +91,8 @@ class Resolver:
             ):
                 return blocked("resolver/gate_evidence")
         semantics = card["semantics"]
+        if not self.registry.supports_semantics(body, semantics):
+            return blocked("resolver/embodiment_profile")
         if card["interaction"] != "EXECUTION" or semantics["composition"] not in (
             "ATOMIC",
             "PROVIDER_COMPOSITE",
@@ -116,14 +122,28 @@ class Resolver:
                 )
                 if role["access"] in ("DEPEND", "TAKEOVER"):
                     handoffs.append(ctx.tokens[rid])
+            for info in semantics["information"]:
+                if not info["required"] or info["source_role"] not in ctx.roles:
+                    continue
+                rid = ctx.roles[info["source_role"]]
+                if not any(
+                    sensor["resource_id"] == rid
+                    and sensor["available"]
+                    and info["kind"] in sensor["information"]
+                    for sensor in body["sensors"]
+                ):
+                    return blocked("resolver/information_kind")
             snapshot = ctx.snapshot
+            self.registry.contracts.validate(
+                "./schemas/common.schema.json#/$defs/CoreEvidence", snapshot
+            )
             if (
                 snapshot.get("availability") != "AVAILABLE"
                 or snapshot["boot_fenced"]
                 or snapshot["body_ref"]
                 != {k: body[k] for k in ("body_id", "profile_revision")}
                 or not is_fresh(
-                    Stamp(**snapshot["captured_at"]),
+                    Stamp.from_wire(snapshot["captured_at"]),
                     self.age_ms * 1_000_000,
                     self.clock,
                 )
@@ -177,7 +197,9 @@ class Resolver:
                     "./schemas/common.schema.json#/$defs/EntityRef", entity
                 )
                 if not is_fresh(
-                    Stamp(**entity["observed_at"]), self.age_ms * 1_000_000, self.clock
+                    Stamp.from_wire(entity["observed_at"]),
+                    self.age_ms * 1_000_000,
+                    self.clock,
                 ):
                     return blocked("resolver/stale_entity")
             if not ctx.observation_refs:

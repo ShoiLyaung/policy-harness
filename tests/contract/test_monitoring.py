@@ -98,7 +98,7 @@ def test_monitoring():
     assert (
         a["brief_id"] == b["brief_id"]
         and a["content_digest"] == b["content_digest"]
-        and a["valid_until"]["t"] < b["valid_until"]["t"]
+        and int(a["valid_until"]["t"]) < int(b["valid_until"]["t"])
     )
     assert (
         b["phase"]["execution_id"] == ex["execution.running"]["execution_id"]
@@ -347,7 +347,7 @@ def test_monitoring():
             if (
                 b["phase"]["body_ref"]["body_id"] != body
                 or sent["clock_domain"] != stamp["clock_domain"]
-                or sent["t"] > stamp["t"]
+                or int(sent["t"]) > int(stamp["t"])
             ):
                 continue
             closed = any(
@@ -358,7 +358,7 @@ def test_monitoring():
                 and ctl["authority_generation"] == b["authority_generation"]
                 and ctl["command_seq"] > b["command_seq"]
                 and ctl["issued_at"]["clock_domain"] == stamp["clock_domain"]
-                and ctl["issued_at"]["t"] <= stamp["t"]
+                and int(ctl["issued_at"]["t"]) <= int(stamp["t"])
                 for ctl in controls
             )
             if not closed:

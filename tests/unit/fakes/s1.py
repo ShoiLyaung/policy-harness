@@ -29,6 +29,7 @@ class FakeS1:
 
     def _handle(self, req):
         op = req.op
+        status = 200
         if op == "getHealth":
             value = {
                 "protocol_version": "1.0.0",
@@ -41,17 +42,22 @@ class FakeS1:
         elif op == "createExecution":
             inv = json.loads(req.body)
             key = inv["idempotency_key"]
+            if key in self.create_keys and self.create_keys[key] != inv:
+                return RawReply(
+                    409,
+                    "application/problem+json",
+                    b'{"status":409,"reason_code":"idempotency/conflict"}',
+                )
             if (
-                key in self.create_keys
-                and self.create_keys[key] != inv
-                or inv["invocation_id"] in self.inputs
-                and self.inputs[inv["invocation_id"]] != inv
+                inv["invocation_id"] in self.inputs
+                and self.inputs[inv["invocation_id"]]["idempotency_key"] != key
             ):
                 return RawReply(
                     409,
                     "application/problem+json",
-                    b'{"reason_code":"transport/conflict"}',
+                    b'{"status":409,"reason_code":"idempotency/invocation_reused"}',
                 )
+            status = 200 if key in self.create_keys else 201
             self.create_keys[key] = inv
             value = self.create(inv)
         elif op == "lookupInvocation":
@@ -67,7 +73,7 @@ class FakeS1:
                 ),
                 "checked_at": stamp(self.clock.now()),
                 "ledger_covered_from": {
-                    "t": self.covered_from,
+                    "t": str(self.covered_from),
                     "clock_domain": self.clock.now().clock_domain,
                 },
                 "core_evidence": self.s0.snapshot(),
@@ -80,7 +86,7 @@ class FakeS1:
                 return RawReply(
                     409,
                     "application/problem+json",
-                    b'{"reason_code":"transport/conflict"}',
+                    b'{"status":409,"reason_code":"idempotency/conflict"}',
                 )
             self.cancel_keys[key] = body
             r = self.executions[eid]
@@ -123,7 +129,7 @@ class FakeS1:
             }
         else:
             raise AssertionError(op)
-        return RawReply(200, "application/json", jcs_bytes(value))
+        return RawReply(status, "application/json", jcs_bytes(value))
 
     def create(self, inv):
         iid = inv["invocation_id"]
@@ -140,10 +146,13 @@ class FakeS1:
             return value
         inv = self.inputs[iid]
         eid = "exec." + iid
-        if self.clock.now().t >= inv["start_deadline"]["t"] or not self.s0.activate(
-            inv, eid
-        ):
-            value.update(status="REJECTED", reason_code="admission/resource")
+        if self.clock.now().t >= int(inv["start_deadline"]["t"]):
+            value.update(status="REJECTED", reason_code="admission/deadline_passed")
+            return value
+        if not self.s0.activate(inv, eid):
+            value.update(
+                status="REJECTED", reason_code="admission/resource_unavailable"
+            )
             return value
         value.update(status="ADMITTED", execution_id=eid)
         now = stamp(self.clock.now())

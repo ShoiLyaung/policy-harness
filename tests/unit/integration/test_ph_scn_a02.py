@@ -228,7 +228,7 @@ def test_scn_f02c_live_refresh(rig, scenarios_dir, example):
         if m["brief_id"] == red["brief_id"]
     ].count("REVOKE") == 1
     # The old boot's watermark and local offline audit are Monitor-owned inputs.
-    rig.monitor.watermark = blue["issued_at"]["t"] + 1
+    rig.monitor.watermark = int(blue["issued_at"]["t"]) + 1
     rig.clock.advance(4_000_000)
     rig.monitor.reboot(rig.clock.now().t)
     rig.monitor.receive_local(jcs_bytes(red))
@@ -244,10 +244,9 @@ def test_scn_f02c_live_refresh(rig, scenarios_dir, example):
         for k in ("issued_at", "command_seq", "authority_generation")
     )
     assert fresh["producer"]["sequence"] > blue["producer"]["sequence"]
-    assert (
-        fresh["sent_at"]["t"] > blue["sent_at"]["t"]
-        and fresh["valid_until"]["t"] > blue["valid_until"]["t"]
-    )
+    assert int(fresh["sent_at"]["t"]) > int(blue["sent_at"]["t"]) and int(
+        fresh["valid_until"]["t"]
+    ) > int(blue["valid_until"]["t"])
     assert (
         fresh["phase"]["execution_id"]
         == rig.s1.ledger[blue["phase"]["invocation_id"]]["execution_id"]

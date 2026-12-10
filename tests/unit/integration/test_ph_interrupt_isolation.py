@@ -160,7 +160,7 @@ def test_fresh_refresh_precedes_ready_planner(rig, previous):
     assert rig.driver.step()
     assert (
         len(rig.monitor.messages) == before + 1
-        and rig.monitor.messages[-1]["sent_at"]["t"] == rig.clock.now().t
+        and int(rig.monitor.messages[-1]["sent_at"]["t"]) == rig.clock.now().t
     )
     assert not rig.store.one("SELECT 1 FROM graphs WHERE task=?", (task,))
 
@@ -340,7 +340,6 @@ def test_ready_stop_after_verifier_end_precedes_next_control(rig):
 
 def test_continuously_due_control_yields_to_ready_work(rig, monkeypatch, example):
     import json
-    from copy import deepcopy
 
     from policy_harness.plan import FixedPlanner, PlanGraph, PlanNode
 
@@ -361,12 +360,7 @@ def test_continuously_due_control_yields_to_ready_work(rig, monkeypatch, example
     rig.dispatch.send()
 
     # Separate the verifier’s camera from the still-active stop so its historical grants can settle.
-    sensor = deepcopy(
-        next(r for r in rig.s0.profile["resources"] if r["resource_id"] == "E")
-    )
-    sensor["resource_id"] = "camera.other"
-    rig.s0.profile["resources"].append(sensor)
-    rig.world.roles["camera"] = sensor["resource_id"]
+    rig.world.bind_additional_camera("camera.other")
 
     def submit(key):
         return rig.api.submit_task(

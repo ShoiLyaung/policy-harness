@@ -71,7 +71,10 @@ def test_restart_rejects_unusable_live_evidence(rig, monkeypatch, fault):
         elif fault == "epoch":
             value["protection_epoch"] += 1
         else:
-            value["captured_at"]["t"] += -300_000_000 if fault == "stale" else 1
+            value["captured_at"]["t"] = str(
+                int(value["captured_at"]["t"])
+                + (-300_000_000 if fault == "stale" else 1)
+            )
         return value
 
     with monkeypatch.context() as damaged:
@@ -125,7 +128,7 @@ def test_restart_keeps_blocked_tasks_running_sibling_live(rig, withdrawn):
         msg = rig.monitor.messages[-1]
         assert (
             msg["phase"]["execution_id"] == a["eid"]
-            and msg["sent_at"]["t"] == rig.clock.now().t
+            and int(msg["sent_at"]["t"]) == rig.clock.now().t
         )
     controls = [
         (m["phase"]["plan_node_id"], m["operation"])

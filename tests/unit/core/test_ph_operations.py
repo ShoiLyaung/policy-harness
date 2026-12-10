@@ -224,7 +224,7 @@ def test_classifier_failure_is_uncertain(guarded_client, operations, port, fault
     outcome = guarded_client(operations, port, policy).capabilities()
     assert isinstance(outcome, UncertainTransport)
     assert outcome.reason == ("io" if io else "non_2xx")
-    assert type(outcome.advice) is Advice and outcome.advice == Advice(False, True)
+    assert type(outcome.advice) is Advice and outcome.advice == Advice(not io, True)
 
 
 @pytest.mark.parametrize(
@@ -321,3 +321,109 @@ def test_standalone_client_requires_durable_guard(operations, port, tmp_path, ex
         assert port.exchange.call_count == 1
     finally:
         store.close()
+
+
+def test_shared_wire_vectors(contracts, guarded_client, operations, port, example):
+    from policy_harness.contracts.registry import ContractRegistry
+
+    registry = ContractRegistry.load(contracts)
+    vectors = json.loads(
+        (contracts.parents[1] / "tests/contract/fixtures/alpha2-wire.json").read_bytes()
+    )
+    for value in vectors["invalid_ids"]:
+        with pytest.raises(LocalContractError):
+            registry.validate("./schemas/common.schema.json#/$defs/Id", value)
+    ts = "./schemas/common.schema.json#/$defs/Timestamp"
+    for value in vectors["invalid_t"]:
+        with pytest.raises(LocalContractError):
+            registry.validate(ts, {"t": value, "clock_domain": "test"})
+    for value in vectors["valid_t"]:
+        registry.validate(ts, {"t": value, "clock_domain": "test"})
+
+    client = guarded_client(operations, port)
+    record = example("execution.running")
+    record["progress"] = {"marker": "INSERT"}
+    for raw in [*vectors["invalid_json_values"], r'"\ud800"', r'"\uffff"']:
+        payload = json.dumps(record).replace('"INSERT"', raw).encode()
+        port.exchange.return_value = RawReply(200, "application/json", payload)
+        assert client.execution(record["execution_id"]).reason == "json"
+
+
+@pytest.mark.parametrize("field", ["resources", "recovery_clearances"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_duplicate_id_response_is_malformed(
+    guarded_client, operations, port, example, field, reverse
+):
+    record = example("execution.running")
+    snap = record["core_evidence"]
+    if field == "resources":
+        row = snap["resources"][0]
+        other = {**row, "owner": "other"}
+    else:
+        row = {
+            "record_ref": "clear.1",
+            "fault_record_ref": "fault",
+            "attestation": "proof",
+            "cleared_resource_ids": ["hand"],
+            "execution_id": "exec",
+            "protection_epoch": 1,
+            "controller_epoch": 1,
+            "cleared_at": snap["captured_at"],
+        }
+        other = {**row, "attestation": "other"}
+    client = guarded_client(operations, port)
+    snap[field] = [row]
+    port.exchange.return_value = reply(record)
+    assert isinstance(client.execution(record["execution_id"]), Valid)
+    snap[field] = [other, row] if reverse else [row, other]
+    port.exchange.return_value = reply(record)
+    assert client.execution(record["execution_id"]).reason == "schema"
+
+
+def test_optional_echoes_and_negotiated_version(
+    guarded_client, operations, port, example
+):
+    client = guarded_client(operations, port)
+    inv = example("invocation.pick-red-cup")
+    admission = {
+        "protocol_version": "1.0.0",
+        "status": "PENDING",
+        "idempotency_key": inv["idempotency_key"],
+        "invocation_id": inv["invocation_id"],
+    }
+    port.exchange.return_value = reply(admission)
+    assert isinstance(client.create(inv), Valid)
+    for mutation in ({"idempotency_key": "other"}, {"protocol_version": "1.2.0"}):
+        port.exchange.return_value = reply({**admission, **mutation})
+        assert client.create(inv).reason == "correlation"
+    record = example("execution.canceled-after-correction")
+    record["result"]["invocation_id"] = "other"
+    port.exchange.return_value = reply(record)
+    assert client.execution(record["execution_id"]).reason == "correlation"
+    lookup = {
+        **admission,
+        "status": "ABSENT",
+        "checked_at": inv["issued_at"],
+        "ledger_covered_from": inv["issued_at"],
+        "core_evidence": record["core_evidence"],
+    }
+    port.exchange.return_value = reply(lookup)
+    assert (
+        client.lookup(inv["invocation_id"], resource_ids=["missing"]).reason
+        == "correlation"
+    )
+
+
+def test_problem_status_and_unknown_reason_do_not_override_http(
+    guarded_client, operations, port
+):
+    client = guarded_client(operations, port)
+    problem = {"status": 409, "reason_code": "x-provider/unrecognized"}
+    for status in (409, 429, 499, 599):
+        port.exchange.return_value = RawReply(
+            status, "application/problem+json", json.dumps(problem).encode()
+        )
+        outcome = client.health()
+        assert isinstance(outcome, UncertainTransport)
+        assert outcome.problem == (problem if status == 409 else None)
+        assert outcome.advice.suppress_resend == (status in (409, 499))

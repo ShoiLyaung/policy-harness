@@ -4,7 +4,7 @@
   "producer": {"id": "monitor.local", "boot_id": "monitor.idle", "sequence": 35},
   "kind": "body/fall",
   "domain": "BODY",
-  "observed_at": {"t": 1800000000, "clock_domain": "sim.idle-trial"},
+  "observed_at": {"t": "1800000000", "clock_domain": "sim.idle-trial"},
   "scope": {"body_id": "g1-inspire", "resource_ids": ["L"]},
   "priority": "SAFETY",
   "evidence_refs": ["obs.idle-fall"],

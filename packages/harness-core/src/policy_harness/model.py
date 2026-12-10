@@ -31,7 +31,10 @@ def validate_intent(intent: Document, contracts: ContractRegistry) -> None:
 
 
 def stamp(value: Stamp, delta_ns: int = 0) -> Document:
-    result: Document = {"t": value.t + delta_ns, "clock_domain": value.clock_domain}
+    ns = value.t + delta_ns
+    if not 0 <= ns < 2**64:
+        raise ValueError("timestamp outside uint64 range")
+    result: Document = {"t": str(ns), "clock_domain": value.clock_domain}
     if value.uncertainty_ms is not None:
         result["uncertainty_ms"] = value.uncertainty_ms
     return result

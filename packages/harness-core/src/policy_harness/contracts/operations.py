@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -42,6 +43,10 @@ def _valid_advice(value: object) -> bool:
     )
 
 
+def _prohibits_resend(status: int | None) -> bool:
+    return status is not None and status != 429 and not 500 <= status < 600
+
+
 class ErrorPolicy:
     def __init__(
         self, rules: Mapping[tuple[Operation, int | None], Advice] | None = None
@@ -63,17 +68,21 @@ class ErrorPolicy:
                 raise TypeError("expected (operation, status) mapped to boolean Advice")
 
     def classify(self, op: Operation, status: int | None) -> Advice:
-        return self._rules.get((op, status), Advice())
+        configured = self._rules.get((op, status), Advice())
+        return Advice(
+            _prohibits_resend(status) or configured.suppress_resend, configured.alert
+        )
 
 
 def safe_advice(policy: ErrorPolicy, op: Operation, status: int | None) -> Advice:
+    prohibited = _prohibits_resend(status)
     try:
         advice = policy.classify(op, status)
         if _valid_advice(advice):
-            return Advice(advice.suppress_resend, advice.alert)
+            return Advice(prohibited or advice.suppress_resend, advice.alert)
     except Exception:  # noqa: BLE001 -- classifier failures cannot replace the transport outcome.
-        return Advice(suppress_resend=False, alert=True)
-    return Advice(suppress_resend=False, alert=True)
+        return Advice(suppress_resend=prohibited, alert=True)
+    return Advice(suppress_resend=prohibited, alert=True)
 
 
 @dataclass(frozen=True)
@@ -108,6 +117,7 @@ class Correlation:
     execution_id: str | None = None
     body_id: str | None = None
     profile_revision: str | None = None
+    idempotency_key: str | None = None
 
 
 NO_BINDING = Correlation()
@@ -139,7 +149,7 @@ class OperationSpec:
     path: str
     parameters: tuple[Parameter, ...]
     request: Validator | None
-    response: Validator
+    responses: Mapping[int, Validator]
     problem: Validator
 
 
@@ -150,10 +160,19 @@ def _json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
+def _integer(number: str) -> int:
+    value = int(number)
+    if abs(value) >= 2**53:
+        raise ValueError("integer outside interoperable range")
+    return value
+
+
 def _finite(number: str) -> float:
     value = float(number)
     if not math.isfinite(value):
         raise ValueError("non-finite JSON number")
+    if value.is_integer() and abs(value) >= 2**53:
+        raise ValueError("integer outside interoperable range")
     try:
         if Decimal(number) != Decimal(repr(value)):
             raise ValueError("JSON number loses precision in binary64")
@@ -162,18 +181,59 @@ def _finite(number: str) -> float:
     return value
 
 
+_INVALID_UNICODE = re.compile(
+    r"[\ud800-\udfff\ufdd0-\ufdef"
+    + "".join(chr(plane * 65536 + n) for plane in range(17) for n in (65534, 65535))
+    + "]"
+)
+
+
+def _check_unicode(value: Any) -> None:
+    if isinstance(value, str) and _INVALID_UNICODE.search(value):
+        raise ValueError("invalid I-JSON Unicode scalar")
+    if isinstance(value, list):
+        for item in value:
+            _check_unicode(item)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            _check_unicode(key)
+            _check_unicode(item)
+
+
 def _parse(raw: bytes) -> Any:
-    return json.loads(
+    value = json.loads(
         raw.decode("utf-8"),
+        parse_int=_integer,
         parse_constant=_finite,
         parse_float=_finite,
         object_pairs_hook=_json_object,
     )
+    if not raw.isascii() or b"\\u" in raw:
+        _check_unicode(value)
+    return value
 
 
 def _matches(op: Operation, req: PreparedRequest, value: Any) -> bool:
-    if op in ("getHealth", "listCapabilities"):
-        return True
+    version = "1.0.0"
+    if op == "listCapabilities":
+        return all(card["protocol_version"] == version for card in value)
+    if value["protocol_version"] != version:
+        return False
+    if (
+        op == "createExecution"
+        and value.get("idempotency_key", req.expected.idempotency_key)
+        != req.expected.idempotency_key
+    ):
+        return False
+    if op == "lookupInvocation" and "execution_id" not in value:
+        evidence = value["core_evidence"]
+        requested = req.query.get("resource_ids", ())
+        if requested and not set(requested) <= {
+            row["resource_id"] for row in evidence.get("resources", [])
+        }:
+            return False
+        if req.query.get("body_id") and "body_ref" not in evidence:
+            return False
     expected = req.expected
     if (
         expected.invocation_id is not None
@@ -201,7 +261,13 @@ def _matches(op: Operation, req: PreparedRequest, value: Any) -> bool:
         return False
     result = value.get("result")
     return result is None or (
-        result["execution_id"] == value["execution_id"] and result["body_ref"] == body
+        result["execution_id"] == value["execution_id"]
+        and result["body_ref"] == body
+        and result["protocol_version"] == version
+        and result.get("invocation_id", value["invocation_id"])
+        == value["invocation_id"]
+        and result["evidence"]["controller_summary"]["execution_id"]
+        == value["execution_id"]
     )
 
 
@@ -267,7 +333,11 @@ class Operations:
                     content(operation["requestBody"])
                     if "requestBody" in operation
                     else None,
-                    content(responses["2XX"]),
+                    {
+                        int(code): content(response)
+                        for code, response in responses.items()
+                        if code.isdecimal() and 200 <= int(code) < 300
+                    },
                     content(responses["default"], "application/problem+json"),
                 )
 
@@ -312,17 +382,16 @@ class Operations:
             try:
                 if isinstance(body, (bytes, bytearray, memoryview)):
                     payload = bytes(body)
-                    body = _parse(payload)
                 else:
-                    body = plain_json(body)
-                canonical = jcs_bytes(body)
+                    payload = jcs_bytes(plain_json(body))
+                body = _parse(payload)
                 spec.request.validate(body)
             except LocalContractError:
                 raise
             except (ValueError, RecursionError) as exc:
                 raise LocalContractError("invalid request body") from exc
-            if payload is None:
-                payload = canonical
+            if body["protocol_version"] != "1.0.0":
+                raise LocalContractError("unsupported protocol version")
             if (
                 "idempotency-key" in normalized
                 and normalized["idempotency-key"] != body["idempotency_key"]
@@ -357,6 +426,7 @@ class Operations:
             execution or expected.execution_id,
             body_id if isinstance(body_id, str) else expected.body_id,
             revision or expected.profile_revision,
+            body["idempotency_key"] if op == "createExecution" else None,
         )
         return PreparedRequest(
             op,
@@ -406,19 +476,22 @@ class Operations:
                 try:
                     diagnostic = _parse(body)
                     spec.problem.validate(diagnostic)
-                    problem = diagnostic
+                    if diagnostic["status"] == status:
+                        problem = diagnostic
                 except (ValueError, RecursionError):
                     pass
             return UncertainTransport(
                 op, status, "non_2xx", problem, safe_advice(policy, op, status)
             )
         reason: Failure
-        if media != "application/json":
+        if status not in spec.responses:
+            reason = "correlation"
+        elif media != "application/json":
             reason = "media"
         else:
             try:
                 value = _parse(body)
-                spec.response.validate(value)
+                spec.responses[status].validate(value)
             except LocalContractError:
                 reason = "schema"
             except (ValueError, RecursionError):

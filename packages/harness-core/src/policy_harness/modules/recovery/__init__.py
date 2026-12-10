@@ -89,9 +89,9 @@ class AttestationVerifier:
         except (InvalidSignature, ValueError):
             return False
         domain = clock.now().clock_domain
-        fault = clock.bounds(Stamp(**hist["captured_at"]), domain)
-        applied = clock.bounds(Stamp(**clearance["cleared_at"]), domain)
-        measured = clock.bounds(Stamp(**snap["captured_at"]), domain)
+        fault = clock.bounds(Stamp.from_wire(hist["captured_at"]), domain)
+        applied = clock.bounds(Stamp.from_wire(clearance["cleared_at"]), domain)
+        measured = clock.bounds(Stamp.from_wire(snap["captured_at"]), domain)
         return (
             fault is not None
             and applied is not None
@@ -123,7 +123,7 @@ class Recovery:
             and snap["source"]["id"] == hist["source"]["id"]
             and not snap["boot_fenced"]
             and is_fresh(
-                Stamp(**snap["captured_at"]),
+                Stamp.from_wire(snap["captured_at"]),
                 self.services.config.age_ms * 1_000_000,
                 self.services.clock,
             )
@@ -290,7 +290,7 @@ class Recovery:
             and not snapshot["boot_fenced"]
             and snapshot["body_ref"]["body_id"] == body
             and is_fresh(
-                Stamp(**snapshot["captured_at"]),
+                Stamp.from_wire(snapshot["captured_at"]),
                 self.services.config.age_ms * 1_000_000,
                 self.services.clock,
             )
@@ -336,8 +336,8 @@ class Recovery:
 
     def _after_application(self, measured: Document, applied: Document) -> bool:
         domain = self.services.clock.now().clock_domain
-        read = self.services.clock.bounds(Stamp(**measured), domain)
-        receipt = self.services.clock.bounds(Stamp(**applied), domain)
+        read = self.services.clock.bounds(Stamp.from_wire(measured), domain)
+        receipt = self.services.clock.bounds(Stamp.from_wire(applied), domain)
         return read is not None and receipt is not None and read.lower >= receipt.upper
 
     def settled(self, task: str, rev: int) -> bool:

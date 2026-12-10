@@ -34,7 +34,7 @@ def test_seeded_resume(seed, ids):
     assert first != resumed.new("inv") == ids.new("inv")
 
 
-@pytest.mark.parametrize("invalid", ["", " ", "two words", "domain\n"])
+@pytest.mark.parametrize("invalid", ["", " ", "two words", "domain\n", "id\u00a0", "id\u3000", "id\ufeff"])
 def test_mapping_and_kind_identifiers(invalid, ids):
     for source, target in ((invalid, "ok"), ("ok", invalid)):
         with pytest.raises(ValueError):
@@ -42,3 +42,19 @@ def test_mapping_and_kind_identifiers(invalid, ids):
     with pytest.raises(ValueError):
         ids.new(invalid)
     assert ids.high_water == 0
+
+
+def test_decimal_timestamp_boundaries():
+    from policy_harness.model import stamp
+
+    clock = ManualClock(Stamp(10, "local"))
+    previous = Stamp.from_wire({"t": "9", "clock_domain": "local"})
+    assert definitely_before(previous, clock.now(), clock)
+    assert is_fresh(previous, 1, clock)
+    assert not is_fresh(
+        Stamp.from_wire({"t": "11", "clock_domain": "local"}), 10, clock
+    )
+    maximum = Stamp(2**64 - 1, "source")
+    assert Stamp.from_wire(stamp(maximum)) == maximum
+    with pytest.raises(ValueError):
+        stamp(maximum, 1)

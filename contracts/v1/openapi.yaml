@@ -1,36 +1,81 @@
 openapi: 3.1.0
 info:
   title: Policy Interface Protocol
-  version: 1.0.0-alpha
+  version: 1.0.0-alpha.2
   description: >-
     The core-execution binding requires an authenticated caller and operation.
     Deployments supply the credential mechanism. Protocol envelopes retain their own
-    protocol_version. The prediction, body-modes and monitor-events profiles remain unbound.
+    protocol_version. Non-success responses never establish ledger state. Retry only with the
+    original bytes, key and deadline for 429 or a 5XX. Reconcile create and cancel through
+    authoritative reads. The prediction, body-modes and monitor-events profiles remain unbound.
 paths:
   /v1/health:
     get:
       operationId: getHealth
       responses:
-        '2XX':
+        '200':
           description: Service health, supported protocol versions and profiles.
           content:
             application/json:
               schema:
                 $ref: './schemas/health.schema.json'
+        '400':
+          $ref: '#/components/responses/TransportError'
+          description: request/malformed or request/unsupported_version
+        '401':
+          $ref: '#/components/responses/TransportError'
+          description: auth/unauthenticated
+        '403':
+          $ref: '#/components/responses/TransportError'
+          description: auth/forbidden
+        '429':
+          $ref: '#/components/responses/TransportError'
+          description: service/throttled
+        '500':
+          $ref: '#/components/responses/TransportError'
+          description: service/internal
+        '503':
+          $ref: '#/components/responses/TransportError'
+          description: ledger/unavailable
+        '504':
+          $ref: '#/components/responses/TransportError'
+          description: service/timeout
         default:
           $ref: '#/components/responses/TransportError'
   /v1/capabilities:
     get:
       operationId: listCapabilities
       responses:
-        '2XX':
+        '200':
           description: Published capability cards.
           content:
             application/json:
               schema:
                 type: array
+                x-uniqueBy: [capability_id]
                 items:
                   $ref: './schemas/capability.schema.json'
+        '400':
+          $ref: '#/components/responses/TransportError'
+          description: request/malformed or request/unsupported_version
+        '401':
+          $ref: '#/components/responses/TransportError'
+          description: auth/unauthenticated
+        '403':
+          $ref: '#/components/responses/TransportError'
+          description: auth/forbidden
+        '429':
+          $ref: '#/components/responses/TransportError'
+          description: service/throttled
+        '500':
+          $ref: '#/components/responses/TransportError'
+          description: service/internal
+        '503':
+          $ref: '#/components/responses/TransportError'
+          description: ledger/unavailable
+        '504':
+          $ref: '#/components/responses/TransportError'
+          description: service/timeout
         default:
           $ref: '#/components/responses/TransportError'
   /v1/executions:
@@ -54,12 +99,42 @@ paths:
             schema:
               $ref: './schemas/invocation.schema.json'
       responses:
-        '2XX':
-          description: Durable admission record. ADMITTED includes the stable execution_id.
+        '200':
+          description: Replay of the durable admission record. ADMITTED includes the stable execution_id.
           content:
             application/json:
               schema:
                 $ref: './schemas/invocation.schema.json#/$defs/AdmissionRecord'
+        '201':
+          description: New durable admission record. ADMITTED includes the stable execution_id.
+          content:
+            application/json:
+              schema:
+                $ref: './schemas/invocation.schema.json#/$defs/AdmissionRecord'
+        '400':
+          $ref: '#/components/responses/TransportError'
+          description: request/malformed or request/unsupported_version or idempotency/key_mismatch
+        '401':
+          $ref: '#/components/responses/TransportError'
+          description: auth/unauthenticated
+        '403':
+          $ref: '#/components/responses/TransportError'
+          description: auth/forbidden
+        '409':
+          $ref: '#/components/responses/TransportError'
+          description: idempotency/conflict or idempotency/invocation_reused
+        '429':
+          $ref: '#/components/responses/TransportError'
+          description: service/throttled
+        '500':
+          $ref: '#/components/responses/TransportError'
+          description: service/internal
+        '503':
+          $ref: '#/components/responses/TransportError'
+          description: ledger/unavailable
+        '504':
+          $ref: '#/components/responses/TransportError'
+          description: service/timeout
         default:
           $ref: '#/components/responses/TransportError'
   /v1/executions/{id}:
@@ -68,8 +143,32 @@ paths:
     get:
       operationId: getExecution
       responses:
-        '2XX':
+        '200':
           $ref: '#/components/responses/Execution'
+        '400':
+          $ref: '#/components/responses/TransportError'
+          description: request/malformed or request/unsupported_version
+        '401':
+          $ref: '#/components/responses/TransportError'
+          description: auth/unauthenticated
+        '403':
+          $ref: '#/components/responses/TransportError'
+          description: auth/forbidden
+        '404':
+          $ref: '#/components/responses/TransportError'
+          description: execution/unknown
+        '429':
+          $ref: '#/components/responses/TransportError'
+          description: service/throttled
+        '500':
+          $ref: '#/components/responses/TransportError'
+          description: service/internal
+        '503':
+          $ref: '#/components/responses/TransportError'
+          description: ledger/unavailable
+        '504':
+          $ref: '#/components/responses/TransportError'
+          description: service/timeout
         default:
           $ref: '#/components/responses/TransportError'
   /v1/executions/{id}/cancel:
@@ -94,7 +193,7 @@ paths:
             schema:
               $ref: './schemas/execution.schema.json#/$defs/CancelRequest'
       responses:
-        '2XX':
+        '200':
           description: Execution with its registered cancellation state and original timestamps.
           content:
             application/json:
@@ -105,6 +204,33 @@ paths:
                     properties:
                       state:
                         not: {const: NONE}
+        '400':
+          $ref: '#/components/responses/TransportError'
+          description: request/malformed or request/unsupported_version or idempotency/key_missing or idempotency/key_mismatch
+        '401':
+          $ref: '#/components/responses/TransportError'
+          description: auth/unauthenticated
+        '403':
+          $ref: '#/components/responses/TransportError'
+          description: auth/forbidden
+        '404':
+          $ref: '#/components/responses/TransportError'
+          description: execution/unknown
+        '409':
+          $ref: '#/components/responses/TransportError'
+          description: idempotency/conflict
+        '429':
+          $ref: '#/components/responses/TransportError'
+          description: service/throttled
+        '500':
+          $ref: '#/components/responses/TransportError'
+          description: service/internal
+        '503':
+          $ref: '#/components/responses/TransportError'
+          description: ledger/unavailable
+        '504':
+          $ref: '#/components/responses/TransportError'
+          description: service/timeout
         default:
           $ref: '#/components/responses/TransportError'
   /v1/invocations/{invocation_id}:
@@ -133,15 +259,37 @@ paths:
           explode: true
           schema:
             type: array
+            uniqueItems: true
             items:
               $ref: './schemas/common.schema.json#/$defs/Id'
       responses:
-        '2XX':
+        '200':
           description: PENDING, REJECTED, ADMITTED or ABSENT at checked_at.
           content:
             application/json:
               schema:
                 $ref: './schemas/invocation.schema.json#/$defs/InvocationLookup'
+        '400':
+          $ref: '#/components/responses/TransportError'
+          description: request/malformed or request/unsupported_version
+        '401':
+          $ref: '#/components/responses/TransportError'
+          description: auth/unauthenticated
+        '403':
+          $ref: '#/components/responses/TransportError'
+          description: auth/forbidden
+        '429':
+          $ref: '#/components/responses/TransportError'
+          description: service/throttled
+        '500':
+          $ref: '#/components/responses/TransportError'
+          description: service/internal
+        '503':
+          $ref: '#/components/responses/TransportError'
+          description: ledger/unavailable
+        '504':
+          $ref: '#/components/responses/TransportError'
+          description: service/timeout
         default:
           $ref: '#/components/responses/TransportError'
 components:

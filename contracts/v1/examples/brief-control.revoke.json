@@ -21,7 +21,7 @@
   "authority_generation": 1,
   "command_seq": 2,
   "expected_protection_epoch": 3,
-  "content_digest": "sha256:4bc97c806b9d7b1c2376aa2f67486967db925354221e79161d1f4646857d0628",
-  "issued_at": {"t": 1170000000, "clock_domain": "sim.trial-01"},
+  "content_digest": "sha256:a99afafd41c5f0b344a5e472d381698302d028ac087b41c49104dbf2d0f258df",
+  "issued_at": {"t": "1170000000", "clock_domain": "sim.trial-01"},
   "reason_code": "user/correction"
 }

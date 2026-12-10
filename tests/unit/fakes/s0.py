@@ -144,7 +144,7 @@ class FakeS0:
             "body_ref": inv["body_ref"],
             "completed_at": now,
             "terminal_state": terminal,
-            "reason_code": "execution/finished",
+            "reason_code": "x-sim/finished",
             "effects_reported": [],
             "acquired_resources": [d["resource_id"] for d in projected],
             "resource_dispositions": projected,
